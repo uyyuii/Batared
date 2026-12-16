@@ -31,13 +31,18 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android platform and build-tools
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager --install "platforms;android-34" "build-tools;34.0.0" "build-tools;35.0.0" "platform-tools"
+          # ubuntu runner 已自带 Android SDK；不再用 android-actions/setup-android@v3
+          # （它内部执行的 `sdkmanager tools` 在 cmdline-tools 16 上已不存在，会直接失败）
+          SDKMGR="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMGR" ]; then
+            SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+            SDKMGR="$(ls -d "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n 1)"
+          fi
+          echo "sdkmanager: $SDKMGR"
+          yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          "$SDKMGR" --install "platforms;android-34" "build-tools;34.0.0" "build-tools;35.0.0" "platform-tools"
 
       - name: Cache Gradle
         uses: actions/cache@v4
