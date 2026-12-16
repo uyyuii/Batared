@@ -1,10 +1,17 @@
-/* Batared 笔记图片查看器 + 返回键守卫（2.2.0）
+/* Batared 笔记图片查看器 + 返回键守卫（2.2.1）
  *
  * 1. 笔记详情页点击正文图片（图集 / 笔记内容里的图片）→ 用应用内画廊打开：
  *    全屏黑底、左右滑切换、点击图片或 × 关闭、顶部显示页码。
  *    在捕获阶段拦住点击并阻止站点自己的预览层，保证“看图状态”由我们掌控。
  * 2. 看图时按系统返回（手势返回 / 返回键）：原生 onBackPressed 调
  *    window.__bataredHandleBack()，先把画廊关掉并返回 'gallery'，不再退出笔记。
+ *
+ * 2.2.1：
+ *   - 图片列表优先取页面状态树 __INITIAL_STATE__.note.noteDetailMap 里的 imageList，
+ *     DOM 只做补充/兜底。新笔记页是虚拟轮播，非当前页的图未必在 DOM 里，
+ *     2.2.0 只扫 DOM 常常只拿到 1 张，画廊里自然就没法左右滑了。
+ *   - 滑动改方向锁定 + 左右阈值/快速轻扫判定，滑动后吞掉兜底的 click，
+ *     避免滑完被当成点击把画廊关掉。
  *
  * 与外壳脚本（injectMobileHelpers）里已有的 __bataredCloseMediaViewer /
  * openImageOverlay 互不冲突：沉浸浏览开启时让旧逻辑继续接管。
@@ -80,56 +87,276 @@
     return false;
   }
 
-  /* 收集当前笔记里的所有图片地址，并定位被点击图片的下标 */
-  function collectImages(clicked) {
-    var urls = [];
-    var seen = {};
-    function add(img) {
-      if (!img || img.tagName !== 'IMG' || urls.length >= 30) {
-        return;
-      }
-      if (!isNoteMedia(img)) {
-        return;
-      }
-      var src = imgSource(img);
-      if (!src) {
-        return;
-      }
-      if (src.indexOf('http') !== 0 && src.indexOf('blob:') !== 0) {
-        return;
-      }
-      if (isIgnored(img, src) || seen[src]) {
-        return;
-      }
-      seen[src] = 1;
-      urls.push(src);
+  /* ---------- 地址归一化：同一张图在状态树和 DOM 里可能是不同清晰度/格式 ---------- */
+
+  function displayUrl(url) {
+    var value = String(url || '').replace(/\\\//g, '/');
+    if (value.indexOf('//') === 0) {
+      return 'https:' + value;
     }
-    var selectors = ['.note-slider-img', '.note-slider img', '.media-container img',
-      '.note-container img', '.note-content img', '#noteContainer img'];
-    for (var s = 0; s < selectors.length && urls.length < 30; s++) {
+    if (/^http:\/\//i.test(value)) {
+      return 'https://' + value.slice(7);
+    }
+    return value;
+  }
+
+  /* 去掉 !nd_dft_wlteh_webp_3 之类的处理后缀和查询串 */
+  function urlKey(url) {
+    var value = displayUrl(url);
+    var bang = value.indexOf('!');
+    if (bang > 0) {
+      value = value.slice(0, bang);
+    }
+    var query = value.indexOf('?');
+    if (query > 0) {
+      value = value.slice(0, query);
+    }
+    return value;
+  }
+
+  /* 只留路径部分：不同 CDN 域名（sns-webpic / sns-img）指向的是同一张图 */
+  function urlPath(url) {
+    return urlKey(url).replace(/^https?:\/\/[^/]+/i, '');
+  }
+
+  function pushUrl(urls, keys, paths, url) {
+    var key = urlKey(url);
+    if (!key || key.indexOf('http') !== 0) {
+      return false;
+    }
+    var path = urlPath(url);
+    if (keys[key] || (path && paths[path])) {
+      return false;
+    }
+    keys[key] = 1;
+    if (path) {
+      paths[path] = 1;
+    }
+    urls.push(displayUrl(url));
+    return true;
+  }
+
+  /* ---------- 图片列表：状态树优先，DOM 补充 ---------- */
+
+  function routeNoteId() {
+    var path = location.pathname || '';
+    var match = /\/explore\/([0-9a-zA-Z]+)/.exec(path);
+    if (match) {
+      return match[1];
+    }
+    match = /\/discovery\/item\/(?:sgh\/)?([0-9a-zA-Z]+)/.exec(path);
+    if (match) {
+      return match[1];
+    }
+    match = /\/red_video\/([0-9a-zA-Z]+)/.exec(path);
+    if (match) {
+      return match[1];
+    }
+    match = /[?&]noteId=([0-9a-zA-Z]+)/.exec(location.search || '');
+    return match ? match[1] : '';
+  }
+
+  function firstValue() {
+    for (var i = 0; i < arguments.length; i++) {
+      var value = arguments[i];
+      if (value === null || value === undefined) {
+        continue;
+      }
+      var type = typeof value;
+      if (type === 'string') {
+        if (value) {
+          return value;
+        }
+      } else if (type === 'number' || type === 'boolean') {
+        return String(value);
+      } else if (type === 'object') {
+        /* Vue 的 ref / computed */
+        try {
+          var inner = value.value;
+          if (typeof inner === 'string' && inner) {
+            return inner;
+          }
+        } catch (e) {
+        }
+      }
+    }
+    return '';
+  }
+
+  function noteFromState() {
+    var state;
+    try {
+      state = window.__INITIAL_STATE__;
+    } catch (e) {
+      state = null;
+    }
+    if (typeof state === 'string') {
+      try {
+        state = JSON.parse(state);
+      } catch (e2) {
+        state = null;
+      }
+    }
+    if (!state || !state.note) {
+      return null;
+    }
+    var map = state.note.noteDetailMap;
+    if (!map) {
+      return null;
+    }
+    var id = routeNoteId();
+    var item = id && map[id] ? map[id] : null;
+    if (!item && id) {
+      for (var key in map) {
+        if (!Object.prototype.hasOwnProperty.call(map, key)) {
+          continue;
+        }
+        var candidate = map[key];
+        if (candidate && candidate.note && String(candidate.note.noteId) === id) {
+          item = candidate;
+          break;
+        }
+      }
+    }
+    if (!item && !id) {
+      for (var k in map) {
+        if (Object.prototype.hasOwnProperty.call(map, k)) {
+          item = map[k];
+          break;
+        }
+      }
+    }
+    if (!item) {
+      return null;
+    }
+    var note = item.note || item;
+    /* 不拿别的笔记的图充当当前笔记 */
+    if (id && note && note.noteId && String(note.noteId) !== id) {
+      return null;
+    }
+    return note;
+  }
+
+  function stateImageList() {
+    var out = [];
+    try {
+      var note = noteFromState();
+      if (!note) {
+        return out;
+      }
+      var list = note.imageList || note.images || [];
+      for (var i = 0; i < list.length && out.length < 30; i++) {
+        var image = list[i] || {};
+        var url = firstValue(image.urlDefault, image.urlPre, image.url,
+          image.originUrl, image.masterUrl);
+        if (!url) {
+          var info = image.infoList || image.info_list || [];
+          for (var j = 0; j < info.length; j++) {
+            var it = info[j] || {};
+            url = firstValue(it.url, it.urlDefault);
+            if (url) {
+              break;
+            }
+          }
+        }
+        if (url) {
+          out.push(url);
+        }
+      }
+    } catch (e) {
+    }
+    return out;
+  }
+
+  function domImageList() {
+    var out = [];
+    var selectors = ['.note-slider-img', '.note-slider img', '.swiper-slide img',
+      '.media-container img', '.note-container img', '.note-content img',
+      '#noteContainer img', '.note-detail img'];
+    var seenNode = [];
+    for (var s = 0; s < selectors.length && out.length < 30; s++) {
       var nodes = [];
       try {
         nodes = document.querySelectorAll(selectors[s]);
       } catch (e) {
         nodes = [];
       }
-      for (var i = 0; i < nodes.length && urls.length < 30; i++) {
-        add(nodes[i]);
+      for (var i = 0; i < nodes.length && out.length < 30; i++) {
+        var img = nodes[i];
+        if (seenNode.indexOf(img) >= 0) {
+          continue;
+        }
+        seenNode.push(img);
+        if (!isNoteMedia(img)) {
+          continue;
+        }
+        var url = imgSource(img);
+        if (!url || (url.indexOf('http') !== 0 && url.indexOf('blob:') !== 0)) {
+          continue;
+        }
+        if (isIgnored(img, url)) {
+          continue;
+        }
+        out.push(url);
       }
     }
+    return out;
+  }
+
+  function findUrlIndex(urls, key, path) {
+    for (var i = 0; i < urls.length; i++) {
+      if (urlKey(urls[i]) === key || urlPath(urls[i]) === path) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /* 收集当前笔记里的所有图片地址，并定位被点击图片的下标 */
+  function collectImages(clicked) {
+    var state = stateImageList();
+    var dom = domImageList();
     var clickedUrl = imgSource(clicked);
-    var start = -1;
-    for (var k = 0; k < urls.length; k++) {
-      if (urls[k] === clickedUrl) {
-        start = k;
-        break;
+    var clickedKey = urlKey(clickedUrl);
+    var clickedPath = urlPath(clickedUrl);
+    var urls = [];
+    var keys = {};
+    var paths = {};
+    var i;
+
+    /* 状态树里的图和点到的对不上（SPA 刚切笔记、noteDetailMap 还没更新）时以 DOM 为准 */
+    var preferDom = false;
+    if (state.length && clickedKey && dom.length > 1
+      && findUrlIndex(state, clickedKey, clickedPath) < 0) {
+      preferDom = true;
+    }
+    var primary = preferDom ? dom : (state.length ? state : dom);
+    var secondary = preferDom ? state : dom;
+    for (i = 0; i < primary.length && urls.length < 30; i++) {
+      pushUrl(urls, keys, paths, primary[i]);
+    }
+    for (i = 0; i < secondary.length && urls.length < 30; i++) {
+      pushUrl(urls, keys, paths, secondary[i]);
+    }
+    if (!urls.length && clickedUrl) {
+      urls.push(clickedUrl);
+    }
+
+    var start = clickedKey ? findUrlIndex(urls, clickedKey, clickedPath) : 0;
+    if (start < 0) {
+      /* 对不上就按 DOM 顺序里点到的那张的位置兜底 */
+      var domIndex = -1;
+      for (i = 0; i < dom.length; i++) {
+        if (urlKey(dom[i]) === clickedKey || urlPath(dom[i]) === clickedPath) {
+          domIndex = i;
+          break;
+        }
       }
+      start = domIndex >= 0 && domIndex < urls.length ? domIndex : 0;
     }
-    if (start < 0 && clickedUrl) {
-      urls.unshift(clickedUrl);
-      start = 0;
-    }
-    return { urls: urls, index: start < 0 ? 0 : start };
+    log('collect state=' + state.length + ' dom=' + dom.length + ' used=' + urls.length
+      + (preferDom ? ' (dom)' : '') + ' start=' + (start + 1));
+    return { urls: urls, index: start };
   }
 
   /* ================= 画廊 ================= */
@@ -152,7 +379,7 @@
     style.textContent = ''
       + '#batared-image-gallery{position:fixed;left:0;top:0;width:100vw;height:100vh;background:#000;'
       + 'z-index:2147483647;display:flex;align-items:center;justify-content:center;overflow:hidden;'
-      + 'touch-action:none;-webkit-user-select:none;user-select:none;}'
+      + 'touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}'
       + '#batared-image-gallery img{display:block;max-width:100vw;max-height:100vh;width:auto;height:auto;'
       + 'object-fit:contain;pointer-events:none;-webkit-user-drag:none;transition:transform .16s ease-out;}'
       + '#batared-gallery-counter{position:absolute;top:14px;left:0;right:0;text-align:center;color:#fff;'
@@ -238,17 +465,19 @@
     var startT = 0;
     var tracking = false;
     var moved = false;
+    var axis = '';
+    var lastSwipeAt = 0;
 
     overlay.addEventListener('touchstart', function (e) {
       if (e.touches && e.touches.length === 1) {
         tracking = true;
         moved = false;
+        axis = '';
         startX = e.touches[0].clientX;
         startY = e.touches[0].clientY;
         startT = Date.now();
-        if (img) {
-          img.style.transition = 'none';
-        }
+        img.style.transition = 'none';
+        img.style.transform = '';
       } else {
         tracking = false;
       }
@@ -261,14 +490,22 @@
       }
       var dx = e.touches[0].clientX - startX;
       var dy = e.touches[0].clientY - startY;
-      if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+      var absX = Math.abs(dx);
+      var absY = Math.abs(dy);
+      if (absX > 8 || absY > 8) {
         moved = true;
+      }
+      /* 方向锁定：横向手势才开始跟手，竖向手势不挪图 */
+      if (!axis && (absX > 7 || absY > 7)) {
+        axis = absX >= absY ? 'x' : 'y';
       }
       if (e.cancelable) {
         e.preventDefault();
       }
-      if (Math.abs(dx) > Math.abs(dy) && gallery.urls.length > 1) {
+      if (axis === 'x' && gallery.urls.length > 1) {
         img.style.transform = 'translateX(' + dx + 'px)';
+      } else if (axis === 'y') {
+        img.style.transform = '';
       }
       e.stopPropagation();
     }, { capture: true, passive: false });
@@ -291,21 +528,27 @@
       if (target && close && (target === close || (close.contains && close.contains(target)))) {
         return;
       }
-      if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.1 && gallery.urls.length > 1) {
+      var absX = Math.abs(dx);
+      var absY = Math.abs(dy);
+      /* 横向切换：慢滑看距离（44px 以上，接近半张缩略图幅度），快甩看速度 */
+      var horizontal = absX > absY * 1.1;
+      var swipe = horizontal && (absX > 44 || (dt < 260 && absX > 22));
+      if (swipe && gallery.urls.length > 1) {
         if (dx < 0) {
           gallery.index = (gallery.index + 1) % gallery.urls.length;
         } else {
           gallery.index = (gallery.index - 1 + gallery.urls.length) % gallery.urls.length;
         }
+        lastSwipeAt = Date.now();
+        suppressClickUntil = lastSwipeAt + 480;
         renderGallery();
         if (e.cancelable) {
           e.preventDefault();
         }
-        suppressClickUntil = Date.now() + 420;
         return;
       }
-      if (!moved && dt < 350 && Math.abs(dx) < 12 && Math.abs(dy) < 12) {
-        suppressClickUntil = Date.now() + 420;
+      if (!moved && dt < 350 && absX < 12 && absY < 12) {
+        suppressClickUntil = Date.now() + 480;
         closeGallery();
         if (e.cancelable) {
           e.preventDefault();
@@ -315,6 +558,7 @@
     overlay.addEventListener('touchend', endTouch, true);
     overlay.addEventListener('touchcancel', function () {
       tracking = false;
+      axis = '';
       img.style.transition = '';
       img.style.transform = '';
     }, true);
@@ -322,13 +566,19 @@
     close.addEventListener('click', function (e) {
       e.preventDefault();
       e.stopPropagation();
+      suppressClickUntil = Date.now() + 480;
       closeGallery();
     }, true);
 
     overlay.addEventListener('click', function (e) {
       e.preventDefault();
       e.stopPropagation();
+      /* 滑动结束后浏览器偶尔补发一次 click，别把它当成“点击关闭” */
+      if (Date.now() - lastSwipeAt < 400) {
+        return;
+      }
       if (e.target !== img) {
+        suppressClickUntil = Date.now() + 480;
         closeGallery();
       }
     }, true);
@@ -356,6 +606,7 @@
   window.__bataredHandleBack = function () {
     try {
       if (gallery) {
+        suppressClickUntil = Date.now() + 480;
         closeGallery();
         return 'gallery';
       }

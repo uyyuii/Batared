@@ -59,23 +59,30 @@ jobs:
           chmod +x ./gradlew
           ./gradlew :app:assembleStandardDebug :app:assembleStandardRelease --no-daemon --stacktrace
 
+      - name: Resolve app version
+        id: appver
+        run: |
+          VERSION="$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" app/build.gradle | head -n 1)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "versionName=$VERSION"
+
       - name: Collect APKs
         run: |
           mkdir -p artifacts
-          cp app/build/outputs/apk/standard/debug/*.apk artifacts/batared-2.2.0-standard-debug.apk
-          cp app/build/outputs/apk/standard/release/*.apk artifacts/batared-2.2.0-standard-release.apk
+          cp app/build/outputs/apk/standard/debug/*.apk "artifacts/batared-${{ steps.appver.outputs.version }}-standard-debug.apk"
+          cp app/build/outputs/apk/standard/release/*.apk "artifacts/batared-${{ steps.appver.outputs.version }}-standard-release.apk"
           ls -lh artifacts
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: batared-2.2.0-standard-debug
-          path: artifacts/batared-2.2.0-standard-debug.apk
+          name: batared-${{ steps.appver.outputs.version }}-standard-debug
+          path: artifacts/batared-${{ steps.appver.outputs.version }}-standard-debug.apk
           if-no-files-found: error
 
       - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: batared-2.2.0-standard-release
-          path: artifacts/batared-2.2.0-standard-release.apk
+          name: batared-${{ steps.appver.outputs.version }}-standard-release
+          path: artifacts/batared-${{ steps.appver.outputs.version }}-standard-release.apk
           if-no-files-found: error

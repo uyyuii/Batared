@@ -1,4 +1,23 @@
-# Batared 2.2.0
+# Batared 2.2.1
+
+## 2.2.1 变化（恢复图集内左右滑切图）
+
+### 原因
+
+- 2.2.0 的 `collectImages()` 只从 DOM 扫 `.note-slider-img` / `.note-slider img` 等节点。新版笔记详情页是虚拟轮播（只渲染当前这张、其余懒加载），扫下来往往只有点到的 1 张；`urls.length === 1` 时画廊不显示页码，左右滑自然没有反应——表现就是“能进图片、返回也能退，但不能在图片之间滑”。
+- 另外滑动抬手后 WebView 可能补发一次 `click`，落在 overlay 上被当成“点按关闭”。
+
+### 修复
+
+| # | 位置 | 改动 |
+|---|---|---|
+| G1 | `collectImages` / 新增 `stateImageList` | 图片列表优先取 `window.__INITIAL_STATE__.note.noteDetailMap[笔记id].note.imageList`（按笔记 id 校验，不会串到别的笔记），字段兼容 `urlDefault / urlPre / url / originUrl / masterUrl / infoList`；状态树没有时才退回 DOM 扫描，DOM 里渲染出来的再补入去重 |
+| G2 | `urlKey` / `urlPath` | 状态树与 DOM 地址归一化后匹配：去掉 `!nd_dft_wlteh_webp_3` 这类后缀、查询串，并忽略 CDN 域名差异（`sns-webpic` / `sns-img`），只比路径，保证点到的图能定位为起始页 |
+| G3 | 触摸手势 | 方向锁定（横向才跟手，竖向不干扰）、慢滑 44px / 快甩 22px 阈值；滑动后 400ms 内忽略兜底 click，480ms 内全局吞掉后续 click，避免滑完被关 |
+| G4 | 诊断日志 | `Gallery: collect state=N dom=M used=K (dom) start=P` 可在导出日志里核对图集数量来源 |
+| G5 | CI | 产物名改为从 `app/build.gradle` 的 `versionName` 自动读取，发版不用再改 workflow |
+
+- 版本号：`versionName 2.2.1`、`versionCode 233`（`SettingsActivity.DISPLAY_BUILD_NUMBER` 同步为 233）。
 
 ## 2.2.0 变化（看图返回 + 首页滚动流畅度 + CI 构建）
 
