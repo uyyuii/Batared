@@ -75,6 +75,7 @@ app/src/main/
 ├── assets/
 │   ├── batared_boost.js            启动加速与页面接管
 │   ├── batared_download_guard.js   下载与 blob 兜底脚本
+│   ├── batared_gallery.js          笔记图片画廊与返回键守卫
 │   ├── batared_note_probe.js       笔记页探测
 │   ├── batared_glass.css           顶栏 / 底栏样式覆盖
 │   ├── batared_brand_sweep.js      Logo 扫光
@@ -84,7 +85,14 @@ app/src/main/
 
 ## 版本
 
-当前 `2.1.9`（versionCode 231）。逐版变更见 [README-Batared.md](README-Batared.md) 与 [VERSION.txt](VERSION.txt)。
+当前 `2.2.0`（versionCode 232）。逐版变更见 [README-Batared.md](README-Batared.md) 与 [VERSION.txt](VERSION.txt)。
+
+### 自动构建
+
+推送到 `main` 或在 Actions 页面手动触发 `Build APK` 工作流，会构建并上传两个产物：
+
+- `batared-2.2.0-standard-debug`（调试包）
+- `batared-2.2.0-standard-release`（未配置 `keystore.properties` 时回落到 debug 签名，可直接安装）
 
 ## 免责声明
 

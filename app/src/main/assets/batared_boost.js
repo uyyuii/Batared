@@ -82,7 +82,15 @@
         return node;
     }
 
+    /* 2.2.0：样式字符串按配置缓存，900ms 的 tick 不用每次重新拼长串再比 */
+    var cssCacheKey = null;
+    var cssCacheValue = '';
+
     function buildCss() {
+        var key = (cfg.clean ? '1' : '0') + '|' + (cfg.hideHeader ? '1' : '0');
+        if (key === cssCacheKey) {
+            return cssCacheValue;
+        }
         var css = '';
         if (cfg.clean) {
             css += ''
@@ -107,6 +115,8 @@
                 + '{display:none !important;}'
                 + '#global{padding-top:0 !important;margin-top:0 !important;}';
         }
+        cssCacheKey = key;
+        cssCacheValue = css;
         return css;
     }
 
@@ -158,20 +168,36 @@
 
     /* ================= 内容过滤 ================= */
 
-    function words() {
-        return (cfg.keywords || '').split(/[,，\n]/).map(function (item) {
+    /* 2.2.0：关键词 / 博主列表按原始配置缓存，900ms 的 tick 不用每次重新 split + map + filter */
+    var wordsRaw = null;
+    var wordsList = [];
+    var authorsRaw = null;
+    var authorsList = [];
+
+    function splitList(raw) {
+        return raw.split(/[,，\n]/).map(function (item) {
             return item.trim().toLowerCase();
         }).filter(function (item) {
             return item.length > 0;
         });
     }
 
+    function words() {
+        var raw = cfg.keywords || '';
+        if (raw !== wordsRaw) {
+            wordsRaw = raw;
+            wordsList = splitList(raw);
+        }
+        return wordsList;
+    }
+
     function authors() {
-        return (cfg.authors || '').split(/[,，\n]/).map(function (item) {
-            return item.trim().toLowerCase();
-        }).filter(function (item) {
-            return item.length > 0;
-        });
+        var raw = cfg.authors || '';
+        if (raw !== authorsRaw) {
+            authorsRaw = raw;
+            authorsList = splitList(raw);
+        }
+        return authorsList;
     }
 
     function hit(text, list) {
@@ -201,6 +227,25 @@
         }
     }
 
+    /* 2.2.0：卡片签名——卡片被信息流复用换了内容、或过滤配置变了，签名都会变，
+       签名没变就说明上次已经判过，不用再对整个卡片子树做 textContent + 正则。
+       原来每 900ms 把所有卡片重新算一遍，是首页滑动时周期性掉帧的来源之一。 */
+    function cardSignature(card) {
+        try {
+            var anchor = card.querySelector('a[href*="/explore/"]');
+            var href = anchor ? (anchor.getAttribute('href') || '') : '';
+            var titleNode = card.querySelector('.title,.note-title,[class*="title"]');
+            var title = titleNode ? (titleNode.textContent || '') : '';
+            if (title.length > 48) {
+                title = title.slice(0, 48);
+            }
+            var count = card.getElementsByTagName ? card.getElementsByTagName('*').length : 0;
+            return href + '|' + title + '|' + count + '|' + (card.className || '');
+        } catch (e) {
+            return '';
+        }
+    }
+
     function filterFeeds() {
         if (!cfg.filterOn) {
             return;
@@ -210,6 +255,7 @@
         if (!kw.length && !au.length && !cfg.filterAds) {
             return;
         }
+        var cfgSig = (cfg.filterAds ? '1' : '0') + '|' + (cfg.keywords || '') + '|' + (cfg.authors || '');
         var cards = qa('section.note-item,.note-item,.note-item-container,.note-card');
         if (!cards.length) {
             /* 2.1.1：改版后卡片容器换了名字，用笔记链接反查卡片外壳兜底 */
@@ -225,6 +271,12 @@
         }
         for (var i = 0; i < cards.length; i++) {
             var card = cards[i];
+            var sig = cardSignature(card);
+            var stamp = cfgSig + '#' + sig;
+            if (sig && card.__bataredFilterSig === stamp) {
+                continue;
+            }
+            card.__bataredFilterSig = stamp;
             var text = txt(card);
             if (!text) {
                 continue;
@@ -246,6 +298,7 @@
         for (var i = 0; i < hidden.length; i++) {
             hidden[i].removeAttribute('data-batared-hidden');
             hidden[i].style.removeProperty('display');
+            hidden[i].__bataredFilterSig = null;
         }
     }
 
@@ -1147,6 +1200,10 @@
     installVideoSeek();
 
     setInterval(function () {
+        /* 2.2.0：页面在后台（App 切走 / 锁屏）时不扫描 */
+        if (document.hidden) {
+            return;
+        }
         tick(false);
     }, 900);
 

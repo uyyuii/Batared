@@ -281,15 +281,11 @@ html.batared-logo-color a#link-guide::after {
   display: none !important;
 }
 
-section.note-item:has(.cover) {
+/* 2.2.0：原来用 :has(.cover) / :not(:has(.cover)) 两条互斥规则，但声明完全相同，
+   :has() 在瀑布流长列表里每加一张卡都要做子树匹配，滚动时白白吃样式计算。
+   两条合并成普通选择器，效果一样、没有 :has() 开销。 */
+section.note-item {
   overflow: hidden;
-  box-sizing: border-box !important;
-  border: 1px solid var(--batared-frame) !important;
-  border-radius: 18px !important;
-  background: var(--batared-surface) !important;
-  box-shadow: 0 3px 12px var(--batared-shadow) !important;
-}
-section.note-item:not(:has(.cover)) {
   box-sizing: border-box !important;
   border: 1px solid var(--batared-frame) !important;
   border-radius: 18px !important;
@@ -442,7 +438,7 @@ html.batared-scroll-header-hidden
     display: none !important;
   }
 
-  section.note-item:has(.cover) {
+  section.note-item {
     border-radius: 16px !important;
   }
 

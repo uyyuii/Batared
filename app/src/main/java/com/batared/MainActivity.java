@@ -333,8 +333,9 @@
                             String[] names = {
                                     "batared_glass.css",
                                     "batared_brand_sweep.js",
-                                    "batared_logo_tint.js",
-                                    "batared_download_guard.js"
+"batared_logo_tint.js",
+                                    "batared_download_guard.js",
+                                    "batared_gallery.js"
                             };
                             java.util.HashMap<String, String> loaded = new java.util.HashMap<>();
                             for (String name : names) {
@@ -1379,15 +1380,16 @@
                     this.bottomBar.setVisibility(View.GONE);
                 }
 
-                private void showBottomBarAutomatically() {
+private void showBottomBarAutomatically() {
+                    if (!this.bottomBarAutoHidden || this.bottomBar == null) {
+                        return;
+                    }
+                    /* 2.2.0：底栏已经在显示时不再多发一次 JS 求值（滚动方向回调每次都会走到这里） */
                     if (this.webView != null) {
                         this.webView.evaluateJavascript(
                                 "(function(){try{document.documentElement.classList.remove("
                                         + "'batared-scroll-header-hidden');}catch(e){}})();",
                                 null);
-                    }
-                    if (!this.bottomBarAutoHidden || this.bottomBar == null) {
-                        return;
                     }
                     this.bottomBarAutoHidden = false;
                     this.bottomBar.animate().cancel();
@@ -1551,8 +1553,15 @@
                         }
 /* 1123 */              frameLayout.setBackgroundColor(i);
                     }
-/* 1128 */          if (this.bottomBar != null) {
-/* 1129 */              this.bottomBar.setVisibility(z ? 8 : BLOB_PREPARING);
+/* 1128 */                    if (this.bottomBar != null) {
+                        if (z) {
+                            this.bottomBar.setVisibility(View.GONE);
+                        } else if (isNoteDetailUrl(this.currentMainUrl)) {
+                            /* 2.2.0：笔记详情页本来就隐藏底栏，关掉查看器后别再把它弹出来 */
+                            hideBottomBarImmediately();
+                        } else {
+                            this.bottomBar.setVisibility(View.VISIBLE);
+                        }
                     }
 /* 1131 */          if (z) {
 /* 1132 */              if (this.videoDownloadButton != null) {
@@ -2626,16 +2635,20 @@
 /* 2207 */                  String string = url.toString();
                             /* 2.0.2 粗筛：js/css/图片等绝大多数请求在这里直接放行，
                                不做 toLowerCase 与多次 contains（一页 300+ 请求） */
-                            if (!containsIgnoreCase(string, ".mp4")
-                                    && !containsIgnoreCase(string, ".m4")
-                                    && !containsIgnoreCase(string, ".mp3")
-                                    && !containsIgnoreCase(string, ".m3u8")
-                                    && !containsIgnoreCase(string, "audio")
-                                    && !containsIgnoreCase(string, "video")
-                                    && !containsIgnoreCase(string, "stream")) {
+/* 2.2.0：只做一次小写副本，后面走 String.contains（内联 indexOf）。
+                                  原来逐字符 containsIgnoreCase 要扫 7 遍，首页滚动时图片请求多，
+                                  这里省下的 CPU 都在 WebView 的 IO 线程上。 */
+                            String lowerUrl = string.toLowerCase(Locale.ROOT);
+                            if (!lowerUrl.contains(".mp4")
+                                    && !lowerUrl.contains(".m4")
+                                    && !lowerUrl.contains(".mp3")
+                                    && !lowerUrl.contains(".m3u8")
+                                    && !lowerUrl.contains("audio")
+                                    && !lowerUrl.contains("video")
+                                    && !lowerUrl.contains("stream")) {
                                 return super.shouldInterceptRequest(webView, webResourceRequest);
                             }
-/* 2208 */                  String lowerCase2 = string.toLowerCase(Locale.ROOT);
+/* 2208 */                  String lowerCase2 = lowerUrl;
 /* 2209 */                  String host = url.getHost();
 /* 2210 */                  if (host == null) {
 /* 2211 */                      lowerCase = "";
@@ -2764,6 +2777,7 @@
 /* 88 */                    MainActivity.this.errorOverlay.setVisibility(8);
                         }
 /* 88 */                MainActivity.this.injectMobileHelpers(webView);
+/* 2.2.0 */             MainActivity.this.injectGalleryGuard(webView);
 /* 88 */                MainActivity.this.injectNoteDownloadGuard(webView);
 /* 88 */                MainActivity.this.injectProfileNavigationGuard(webView);
 /* 88 */                MainActivity.this.injectBrandSkin(webView);
@@ -4276,24 +4290,33 @@
                                     + "document.documentElement?document.documentElement.scrollTop:0,"
                                     + "document.body?document.body.scrollTop:0);"
                                     + "var lastHidden=false;var ticking=false;var scrollTarget=window;"
+                                    + "var downAcc=0;var upAcc=0;var lastToggleAt=0;"
                                     + "var readY=function(target){if(target===window||target===document){"
                                     + "return Math.max(window.scrollY||0,"
                                     + "document.documentElement?document.documentElement.scrollTop:0,"
                                     + "document.body?document.body.scrollTop:0);}"
                                     + "return target?target.scrollTop||0:0;};"
                                     + "var report=function(hide){if(hide!==lastHidden){"
-                                    + "lastHidden=hide;"
+                                    + "lastHidden=hide;lastToggleAt=Date.now();downAcc=0;upAcc=0;"
                                     + "try{bridge.onPageScrollDirection(hide);}catch(e){}}};"
                                     + "var schedule=function(target){"
                                     + "if(!window.__bataredBottomBarAutoHideEnabled){return;}"
-                                    + "if(target!==scrollTarget){scrollTarget=target;lastY=readY(target);return;}"
+                                    + "if(target!==scrollTarget){scrollTarget=target;"
+                                    + "lastY=readY(target);downAcc=0;upAcc=0;return;}"
                                     + "if(ticking){return;}ticking=true;"
-                                    + "requestAnimationFrame(function(){var y=readY(target);"
-                                    + "var delta=y-lastY;"
-                                    + "if(y<18){report(false);}"
-                                    + "else if(delta>10&&y>70){report(true);}"
-                                    + "else if(delta<-6){report(false);}"
-                                    + "lastY=y;ticking=false;});};"
+                                    + "requestAnimationFrame(function(){ticking=false;"
+                                    + "if(!window.__bataredBottomBarAutoHideEnabled){return;}"
+                                    + "var y=readY(target);var delta=y-lastY;lastY=y;"
+                                    + "if(y<24){report(false);return;}"
+                                    /* 2.2.0：方向位移先累积到阈值再切换，并加 320ms 冷却。
+                                       原来是每帧比 delta（>10 / <-6）就切，慢速滑动手指一抖就来回切，
+                                       底栏 GONE/VISIBLE 会改 WebView 高度、整页重排，看着就是卡一下。 */
+                                    + "if(delta>0){downAcc+=delta;upAcc=0;}"
+                                    + "else if(delta<0){upAcc-=delta;downAcc=0;}"
+                                    + "if(Date.now()-lastToggleAt<320){return;}"
+                                    + "if(!lastHidden){if(downAcc>40&&y>96){report(true);}}"
+                                    + "else if(upAcc>28){report(false);}"
+                                    + "});};"
                                     + "window.addEventListener('scroll',function(){schedule(window);},"
                                     + "{passive:true});"
                                     + "document.addEventListener('scroll',function(event){"
@@ -4335,6 +4358,18 @@
                     String script = readAppAsset("batared_download_guard.js");
                     if (script == null || script.isEmpty()) {
                         AppLog.e("Download", "download guard asset missing", null);
+                        return;
+                    }
+                    webView.evaluateJavascript(script, null);
+                }
+
+                /* 2.2.0：笔记图片画廊 + 返回键守卫（点击正文图片先关图片，不再退出笔记） */
+                private void injectGalleryGuard(WebView webView) {
+                    if (webView == null) {
+                        return;
+                    }
+                    String script = readAppAsset("batared_gallery.js");
+                    if (script == null || script.isEmpty()) {
                         return;
                     }
                     webView.evaluateJavascript(script, null);
@@ -5452,27 +5487,59 @@
 /* 5374 */          startActivity(Intent.createChooser(intent, "分享到"));
                 }
 
-                @Override // android.app.Activity
+@Override // android.app.Activity
 /* 5378 */      public void onBackPressed() {
-/* 5379 */          if (this.customView != null) {
-/* 5380 */              hideVideoView();
-/* 5381 */              return;
-                    }
-/* 5383 */          if (this.mediaViewerActive && this.webView != null) {
-/* 5384 */              setMediaViewerActive(false);
-/* 5385 */              this.webView.goBack();
-                    } else if (this.webView != null && this.webView.canGoBack()) {
-                        // 2.0.2：只在当前栏目内后退，跨底栏则拦住
-                        if (canGoBackWithinTab()) {
-                            this.lastTabBackBlockedAt = 0L;
-/* 5389 */                  this.webView.goBack();
-                        } else {
-                            handleTabBoundaryBack();
-                        }
-                    } else {
-/* 5392 */              super.onBackPressed();
-                    }
-                }
+/* 2.2.0 */
+          if (this.customView != null) {
+              hideVideoView();
+              return;
+          }
+          if (this.mediaViewerActive && this.webView != null) {
+              /* 看图状态（图片画廊 / 全屏视频 / 沉浸浏览）：先让网页把查看器关掉。
+                 以前这里直接 webView.goBack()，在笔记详情里等于退出笔记。 */
+              this.webView.evaluateJavascript(
+                      "(function(){try{"
+                              + "if(typeof window.__bataredHandleBack==='function'){"
+                              + "return String(window.__bataredHandleBack()||'none');}"
+                              + "if(typeof window.__bataredCloseMediaViewer==='function'){"
+                              + "window.__bataredCloseMediaViewer();return 'viewer';}"
+                              + "return 'none';"
+                              + "}catch(e){return 'none';}})();",
+                      new ValueCallback<String>() {
+                          @Override // android.webkit.ValueCallback
+                          public void onReceiveValue(String value) {
+                              String result = value == null ? "" : value;
+                              boolean handled = result.contains("gallery")
+                                      || result.contains("viewer")
+                                      || result.contains("immersive");
+                              if (!handled) {
+                                  /* 网页里的查看器已经不在了（刷新 / 页面跳转清了上下文）：
+                                     把残留状态清掉后按普通返回继续 */
+                                  setMediaViewerActive(false);
+                                  performBackNavigation();
+                              }
+                          }
+                      });
+              return;
+          }
+          performBackNavigation();
+      }
+
+      /* 2.2.0：普通返回——栏目内后退，跨底栏拦住，没历史则退出 */
+      private void performBackNavigation() {
+          if (this.webView != null && this.webView.canGoBack()) {
+              // 2.0.2：只在当前栏目内后退，跨底栏则拦住
+              if (canGoBackWithinTab()) {
+                  this.lastTabBackBlockedAt = 0L;
+                  this.webView.goBack();
+              } else {
+                  handleTabBoundaryBack();
+              }
+          } else {
+              super.onBackPressed();
+          }
+      }
+
 
                 @Override // android.app.Activity
 /* 5396 */      protected void onPause() {

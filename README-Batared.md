@@ -1,4 +1,36 @@
-# Batared 2.0.10
+# Batared 2.2.0
+
+## 2.2.0 变化（看图返回 + 首页滚动流畅度 + CI 构建）
+
+### 一、看笔记图片时，返回手势只退出图片
+
+- 新增 `assets/batared_gallery.js`（`onPageFinished` 注入，`injectGalleryGuard`）：
+  - 笔记详情页点击正文 / 图集图片，在捕获阶段拦截点击，改用应用内全屏画廊打开：
+    黑底、`object-fit: contain`、左右滑切换、点击图片或右上角 × 关闭、顶部 `1 / N` 页码。
+  - 看图时原生 `onBackPressed` 不再直接 `webView.goBack()`，而是先调用
+    `window.__bataredHandleBack()`：画廊开着就只关画廊并返回 `gallery`，页面停在笔记；
+    外壳脚本原有的查看器（沉浸浏览 / 全屏视频）走 `viewer` / `immersive` 分支保持原行为。
+  - JS 侧已经没有查看器（页面刷新把上下文清了）时回落到普通返回。
+- 修复 `setMediaViewerActive(false)` 在笔记详情页把原生底栏重新弹出来的问题（笔记页本应隐藏底栏）。
+- 版本号：`versionName 2.2.0`、`versionCode 232`（`SettingsActivity.DISPLAY_BUILD_NUMBER` 同步为 232）。
+
+### 二、首页滑动卡顿优化
+
+| # | 位置 | 原来 | 现在 |
+|---|---|---|---|
+| J1 | 底栏自动隐藏（`injectBottomBarAutoHide`） | 每帧拿 delta 和固定阈值比（>10 隐藏 / <-6 显示），慢滑时手指一抖就来回切；每次切换都会改 `bottomBar` 的 GONE/VISIBLE，等于改 WebView 高度、整页重排 | 同方向位移先累积（下滑 40px 隐藏 / 上滑 28px 显示），带 320ms 冷却，切换次数大幅减少 |
+| J2 | `showBottomBarAutomatically` | 每次回调都先发一次 `evaluateJavascript` 再判断要不要显示 | 底栏已经显示时直接返回，不再发 JS |
+| J3 | `batared_boost.js` 的 900ms tick | `filterFeeds()` 每轮把所有卡片重新 `textContent` + 正则扫一遍（默认开启过滤广告就会一直跑）；`words()/authors()` 每轮重新 split；`buildCss()` 每轮重新拼串 | 卡片按签名（链接 / 标题 / 节点数 / class + 过滤配置）缓存，没变就跳过；关键词列表、CSS 字符串按配置缓存；页面在后台时 tick 直接跳过 |
+| J4 | `batared_glass.css` | `section.note-item:has(.cover)` 与 `:not(:has(.cover))` 两条声明完全相同的 `:has()` 规则 | 合并成 `section.note-item`，去掉瀑布流长列表上的 `:has()` 样式匹配开销 |
+| J5 | `shouldInterceptRequest` 粗筛 | 每个请求用逐字符 `containsIgnoreCase` 扫 7 个关键词 | 只做一次 `toLowerCase`，后续走 `String.contains`（内联 `indexOf`） |
+
+### 三、GitHub Actions 构建
+
+- 新增 `.github/workflows/build-apk.yml`：`push` 到 `main` / PR / 手动 `workflow_dispatch` 触发，
+  安装 JDK 17 + Android SDK（platform 34、build-tools 34/35），构建
+  `assembleStandardDebug` 与 `assembleStandardRelease`，上传两个 artifact。
+
+## 2.1.9（历史版本）
 
 > 设置页在「请作者喝杯咖啡」下面新增**项目支持**入口，点进去是一份支持名单：
 > 第一行「项目赞助 · 精锐的豹勇士」，第二行「技术支持 · 吉姆」，左边各放一张圆形头像。
