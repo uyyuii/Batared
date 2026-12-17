@@ -1,4 +1,28 @@
-# Batared 2.2.3
+# Batared 2.2.4
+
+## 2.2.4 变化（修复笔记正文媒体比例仍偏小；按图片自身比例铺满屏宽）
+
+### 原因
+
+- 2.2.3 的 MediaFit 里，图片分支从来没有调用 `ensureMediaFitStyle()`：只有视频分支会注入
+  `<style id="batared-media-fit-style">`，所以纯图片笔记即使给节点写了 `data-batared-fit`
+  和 `--batared-fit-h`，也没有任何 CSS 规则消费它，容器仍沿用站点的固定比例。
+- 站点本身给图片笔记的所有 slide 套用**首图**比例，且比例小于 3/4 时高度被钳在 `133.33vw`；
+  竖图/长图放在 3:4 的容器里，`height:100%;width:auto` 只能居中显示一窄条，两侧露出纯色背景。
+  全屏图模式下容器高度又是 `max(100vh - 58px, ...)`，上下留出纯色背景。
+- 2.2.3 还统一用 `88vh` 作为高度上限，长图即使拿到自身比例也会被压窄；视频同理，竖视频容器
+  被站点按 3:4 钳制后内部 poster 仍保留内联窄宽高。
+
+### 修复
+
+| # | 位置 | 改动 |
+|---|---|---|
+| F1 | `batared_gallery.js` `ensureMediaFitStyle` | 进入 `fitNoteMedia()` 第一件事就是确保样式注入（不再只在视频分支调用）；图片规则改为容器宽 `100vw`、高度取 `--batared-fit-h`，并强制内部 `.note-image-box img` 宽高 100% / `object-fit:contain`，填满按自身比例算出的容器 |
+| F2 | `batared_gallery.js` MediaFit | 每个 `.note-image-container` 独立计算比例（状态树同 URL > `data-idx`/slide 顺序 > `<img>` 真实分辨率 > 兜底），高 = `100vw / 比例`，取消 `88vh` 上限；不再让整个图集共用首图比例 |
+| F3 | `batared_gallery.js` | 轮播外框 `.onix-carousel-container` 高度同步到当前可见 slide 的图片高度（用 `getBoundingClientRect` 找居中 slide）；新增 `touchend/touchcancel/transitionend` 监听在滑动/过渡结束后重算，轮询间隔缩到 500ms |
+| F4 | `batared_gallery.js` 视频 | `.stage-box > .media-container` 也按视频自身比例铺满屏宽（宽 `100vw`、高 `100vw/比例`），并强制内部 `video` / `.img-box` poster 宽高 100%，去掉原 88vh 限制 |
+| F5 | 版本元数据 | `versionName 2.2.4`、`versionCode 236`；`SettingsActivity.DISPLAY_BUILD_NUMBER = 236` |
+
 
 ## 2.2.3 变化（修复笔记图片/视频全不显示；改为等比放大）
 

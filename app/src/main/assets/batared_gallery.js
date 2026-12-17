@@ -17,8 +17,11 @@
  *     看图时返回手势只关图，不再退出笔记；返回键守卫已统一处理画廊状态。
  * 2.2.3：
  *   - 去掉 2.2.2 里会压塌媒体容器的 NOTE_MEDIA_CSS（导致笔记图片/视频全不显示）。
- *   - 新增 MediaFit：按首图/视频的真实宽高比，把容器等比放大到 100vw × 88vh
- *     以内（只覆盖容器高度/视频宽高，保留站点自己的绝对定位与懒加载结构）。
+ *   - 新增 MediaFit：按首图/视频的真实宽高比，把容器等比放大（见 2.2.4 修正）。
+ * 2.2.4：
+ *   - 修复图片笔记从未注入 MediaFit 样式的问题；每个 slide 按图片自身比例铺满屏宽
+ *     （宽 100vw、高 = 100vw/比例），不再共用首图比例或受 88vh 上限压缩；
+ *   - 同步轮播外框高度到当前可见图片，视频容器/poster 也按自身比例铺满屏宽。
  *
  * 与外壳脚本（injectMobileHelpers）里已有的 __bataredCloseMediaViewer /
  * openImageOverlay 互不冲突：沉浸浏览开启时让旧逻辑继续接管。
@@ -775,20 +778,30 @@
     }
   }, true);
 
-  /* ================= MediaFit：笔记首屏媒体等比放大（2.2.3） =================
-   * 站点的笔记详情：
-   *   - 图片：.image-gallery-container .note-image-container（内联 width/height 由 JS 写入，
-   *     高图被压到 4:3 框 133.33vw；图片在 .note-image-box 里进行绝对定位）
-   *   - 视频：.stage-box > .media-container（内联 width/height 由 JS 写入，
-   *     竖视频高度上限 100vw；video / poster 是 absolute-fill）
-   * 2.2.2 用 height:auto!important 覆盖这些内联高度，绝对定位的子元素把容器撑成 0，
-   * 再被 .stage-box{overflow:hidden} 裁掉，于是整块不显示。
-   * 这里改为只用 CSS 变量把容器高度设为「按真实比例铺满 100vw × 88vh」的显式像素值，
-   * 容器始终有明确高度，子元素 absolute-fill 也能正常显示。
+  /* ================= MediaFit：笔记正文图片/视频按自身比例铺满屏宽（2.2.4） =================
+   * 站点结构：
+   *   - 图片：.image-gallery-container 里每个 slide 一个 .note-image-container，站点用
+   *     images[0] 的宽高比给所有 slide 写同一个内联高度；比例 < 3/4 时高度被钳在
+   *     133.33vw（3:4），而图片 .long-size-image 是 height:100%;width:auto，结果
+   *     两侧露出纯色背景、图片本身只占屏宽的一部分；全屏图模式容器高度取
+   *     max(100vh-58px, 比例高度)，上下也会留出大块纯色背景。
+   *   - 视频：.stage-box > .media-container 内联宽高同样按 3:4 钳制（竖视频变窄），
+   *     内部 poster 图 .img-box 的宽高还写在内联 style 上。
+   * 2.2.3 的遗漏：图片分支从未调用 ensureMediaFitStyle()，样式规则没有真正注入；
+   * 并且整个图集共用首图比例，还受 88vh 高度上限限制。
+   * 2.2.4：
+   *   - 进入 fitNoteMedia 先确保样式注入；
+   *   - 每个 .note-image-container / 视频容器都按自身比例：宽 = 100vw，高 = 100vw/比例，
+   *     不再用 88vh 压高度、不再共用首图比例；
+   *   - 图片比例优先按 DOM <img> 与状态树 URL 对应，其次按 data-idx / slide 顺序；
+   *   - 强制容器内的图片、视频 poster 铺满容器，消除固定比例纯色背景留下的空隙；
+   *   - 轮播外框 .onix-carousel-container 的高度同步到当前可见图片的高度；
+   *   - load / resize / orientationchange / touchend / transitionend + 低频轮询兜底。
    */
 
   var mediaFitStyleReady = false;
   var mediaFitTimer = 0;
+  var mediaFitLateTimer = 0;
   var mediaFitLogKey = '';
 
   function ensureMediaFitStyle() {
@@ -805,16 +818,25 @@
     }
     var style = document.createElement('style');
     style.id = 'batared-media-fit-style';
-    /* 注意：这里只对打了 data-batared-fit 的节点生效，未处理前页面完全走站点原样式 */
+    /* 只对打了 data-batared-fit 的节点生效，未处理前页面完全走站点原样式 */
     style.textContent = ''
-      + '.note-image-container[data-batared-fit="image"],'
-      + '.onix-carousel-container[data-batared-fit="image"]'
-      + '{height:var(--batared-fit-h)!important;}'
+      + '.image-gallery-container .note-image-container[data-batared-fit="image"]'
+      + '{width:100vw!important;height:var(--batared-fit-h)!important;'
+      + 'max-height:none!important;min-height:0!important;}'
+      + '.image-gallery-container .note-image-container[data-batared-fit="image"] .note-image-box img'
+      + '{width:100%!important;height:100%!important;max-width:none!important;'
+      + 'max-height:none!important;object-fit:contain!important;}'
+      + '.image-gallery-container .onix-carousel-container[data-batared-fit="image"]'
+      + '{height:var(--batared-fit-h)!important;max-height:none!important;}'
       + '.stage-box>.media-container[data-batared-fit="video"]'
-      + '{width:var(--batared-fit-w)!important;'
-      + 'height:var(--batared-fit-h)!important;'
-      + 'min-height:var(--batared-fit-h)!important;'
-      + 'max-width:100vw!important;max-height:88vh!important;}';
+      + '{width:var(--batared-fit-w)!important;height:var(--batared-fit-h)!important;'
+      + 'min-height:var(--batared-fit-h)!important;max-width:100vw!important;'
+      + 'max-height:none!important;}'
+      + '.stage-box>.media-container[data-batared-fit="video"] .img-box,'
+      + '.stage-box>.media-container[data-batared-fit="video"] video'
+      + '{width:100%!important;height:100%!important;max-width:none!important;'
+      + 'max-height:none!important;object-fit:contain!important;'
+      + 'background-size:100% 100%!important;}';
     parent.appendChild(style);
     mediaFitStyleReady = true;
   }
@@ -822,6 +844,16 @@
   function positiveNumber(value) {
     var n = Number(value);
     return isFinite(n) && n > 0 ? n : 0;
+  }
+
+  function safeRatio(w, h) {
+    var rw = positiveNumber(w);
+    var rh = positiveNumber(h);
+    if (!rw || !rh) {
+      return 0;
+    }
+    var ratio = rw / rh;
+    return ratio > 0.02 && ratio < 50 ? ratio : 0;
   }
 
   function isInsideComment(el) {
@@ -851,66 +883,90 @@
       }
       for (var j = 0; j < arr.length; j++) {
         var item = arr[j] || {};
-        var w = positiveNumber(item.width);
-        var h = positiveNumber(item.height);
-        if (w && h) {
-          return w / h;
+        var ratio = safeRatio(item.width, item.height);
+        if (ratio) {
+          return ratio;
         }
       }
     }
-    var vw = positiveNumber(v.width);
-    var vh = positiveNumber(v.height);
-    if (vw && vh) {
-      return vw / vh;
-    }
-    var mw = positiveNumber(media.width);
-    var mh = positiveNumber(media.height);
-    if (mw && mh) {
-      return mw / mh;
-    }
-    var posterRatio = positiveNumber(v.posterRatio);
-    if (posterRatio) {
-      return posterRatio;
-    }
-    return 0;
+    var direct = safeRatio(v.width, v.height)
+      || safeRatio(media.width, media.height)
+      || positiveNumber(v.posterRatio)
+      || 0;
+    return direct > 0.02 && direct < 50 ? direct : 0;
   }
 
   function domVideoRatio() {
     var video = document.querySelector('.stage-box .media-container video');
     if (video) {
-      var w = positiveNumber(video.videoWidth);
-      var h = positiveNumber(video.videoHeight);
-      if (w && h) {
-        return w / h;
+      var ratio = safeRatio(video.videoWidth, video.videoHeight);
+      if (ratio) {
+        return ratio;
       }
     }
     var img = document.querySelector(
       '.stage-box .media-container img.img-box,.stage-box .media-container img'
     );
     if (img) {
-      var nw = positiveNumber(img.naturalWidth);
-      var nh = positiveNumber(img.naturalHeight);
-      if (nw && nh) {
-        return nw / nh;
+      var ir = safeRatio(img.naturalWidth, img.naturalHeight);
+      if (ir) {
+        return ir;
       }
     }
     return 0;
   }
 
-  function imageRatioFromState(note) {
+  function stateImageList(note) {
     if (!note) {
-      return 0;
+      return [];
     }
     var list = note.imageList || note.images || [];
-    for (var i = 0; i < list.length; i++) {
-      var item = list[i] || {};
-      var w = positiveNumber(item.width);
-      var h = positiveNumber(item.height);
-      if (w && h) {
-        return w / h;
+    return list && list.length ? list : [];
+  }
+
+  function stateImageUrl(item) {
+    if (!item) {
+      return '';
+    }
+    var url = '';
+    try {
+      url = firstValue(item.urlDefault, item.urlPre, item.url, item.originUrl, item.masterUrl);
+    } catch (e) {
+      url = item.urlDefault || item.urlPre || item.url || '';
+    }
+    if (!url) {
+      var info = item.infoList || item.info_list || [];
+      for (var i = 0; i < info.length; i++) {
+        var it = info[i] || {};
+        url = firstValue(it.url, it.urlDefault);
+        if (url) {
+          break;
+        }
       }
     }
-    return 0;
+    return url ? displayUrl(url) : '';
+  }
+
+  function buildStateImageTable(note) {
+    var table = { byIndex: [], byPath: {} };
+    var list = stateImageList(note);
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i] || {};
+      var ratio = safeRatio(item.width, item.height);
+      table.byIndex.push(ratio);
+      if (!ratio) {
+        continue;
+      }
+      var url = stateImageUrl(item);
+      if (!url) {
+        continue;
+      }
+      var path = urlPath(url);
+      if (path && !table.byPath[path]) {
+        table.byPath[path] = ratio;
+      }
+    }
+    return table;
   }
 
   function domImageRatio() {
@@ -920,13 +976,90 @@
       if (!img || /icon|emoji|avatar|logo|badge/i.test(String(img.className || ''))) {
         continue;
       }
-      var w = positiveNumber(img.naturalWidth);
-      var h = positiveNumber(img.naturalHeight);
-      if (w && h) {
-        return w / h;
+      var ratio = safeRatio(img.naturalWidth, img.naturalHeight);
+      if (ratio) {
+        return ratio;
       }
     }
     return 0;
+  }
+
+  /* 每个 slide 容器各自算比例：状态树同 URL > data-idx/顺序位置 > DOM 图片实际分辨率 > 兜底 */
+  function containerImageRatio(container, orderIndex, table, fallbackRatio) {
+    var img = null;
+    try {
+      img = container.querySelector ? container.querySelector('img') : null;
+    } catch (e) {
+      img = null;
+    }
+    var src = '';
+    if (img) {
+      try {
+        src = img.currentSrc || img.src || img.getAttribute('src') || '';
+      } catch (e2) {
+        src = '';
+      }
+      if (src) {
+        src = displayUrl(src);
+      }
+    }
+
+    var idx = -1;
+    try {
+      var holder = container.closest ? container.closest('[data-idx]') : null;
+      if (holder) {
+        var raw = holder.getAttribute('data-idx');
+        if (raw !== null && raw !== '' && isFinite(Number(raw))) {
+          idx = Number(raw);
+        }
+      }
+    } catch (e3) {
+      idx = -1;
+    }
+    if (idx < 0) {
+      idx = orderIndex;
+    }
+
+    if (src && src.indexOf('data:') !== 0) {
+      var path = urlPath(src);
+      if (path && table.byPath[path]) {
+        return table.byPath[path];
+      }
+    }
+    if (idx >= 0 && idx < table.byIndex.length && table.byIndex[idx]) {
+      return table.byIndex[idx];
+    }
+    if (img) {
+      var ratio = safeRatio(img.naturalWidth, img.naturalHeight);
+      if (ratio) {
+        return ratio;
+      }
+    }
+    return fallbackRatio || 0;
+  }
+
+  function pickActiveTracker(trackers, vw) {
+    var best = null;
+    var bestDist = Infinity;
+    for (var i = 0; i < trackers.length; i++) {
+      var tracker = trackers[i];
+      var rect = null;
+      try {
+        rect = tracker.getBoundingClientRect();
+      } catch (e) {
+        rect = null;
+      }
+      if (!rect || !(rect.width > 0) || !(rect.height > 0)) {
+        continue;
+      }
+      var center = (rect.left + rect.right) / 2;
+      var dist = Math.abs(center - vw / 2);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = tracker;
+      }
+    }
+    return best;
   }
 
   function setMediaFit(el, kind, width, height) {
@@ -986,6 +1119,7 @@
       if (!isNoteDetail()) {
         return;
       }
+      ensureMediaFitStyle();
       var vw = positiveNumber(window.innerWidth)
         || (document.documentElement && document.documentElement.clientWidth) || 0;
       var vh = positiveNumber(window.innerHeight)
@@ -999,32 +1133,25 @@
       } catch (e) {
         note = null;
       }
-      var maxW = vw;
-      var maxH = Math.round(vh * 0.88);
+      var table = buildStateImageTable(note);
+      var fallbackRatio = table.byIndex[0] || domImageRatio();
 
-      /* ---------- 视频笔记：按比例放大 .media-container ---------- */
+      /* ---------- 视频笔记：按视频自身比例，宽 100vw、高 = 宽/比例 ---------- */
       var videoStages = document.querySelectorAll('.stage-box > .media-container');
       if (videoStages.length) {
         var vRatio = videoRatioFromState(note) || domVideoRatio();
         if (vRatio > 0) {
-          var vhTarget = Math.min(maxH, maxW / vRatio);
-          var vwTarget = vhTarget * vRatio;
-          if (vwTarget > maxW) {
-            vwTarget = maxW;
-            vhTarget = vwTarget / vRatio;
-          }
+          var vwTarget = Math.round(vw);
+          var vhTarget = Math.round(vw / vRatio);
           var videoChanged = false;
           for (var vi = 0; vi < videoStages.length; vi++) {
             var stage = videoStages[vi];
             if (isInsideComment(stage)) {
               continue;
             }
-            if (stage.getAttribute('data-batared-fit') !== 'video') {
-              ensureMediaFitStyle();
-            }
-            /* 站点开启吸顶小窗时 inline style 会是 sticky 高度，交还给站点自己控制 */
             var inlineH = String(stage.style && stage.style.height || '');
             var inlineW = String(stage.style && stage.style.width || '');
+            /* 站点开启吸顶小窗时 inline style 会是 sticky 高度，交还给站点自己控制 */
             if (/sticky/i.test(inlineH) || /sticky/i.test(inlineW)) {
               clearMediaFit(stage);
               continue;
@@ -1039,34 +1166,65 @@
         }
       }
 
-      /* ---------- 图片笔记：按首图比例放大高度（宽仍为 100vw） ---------- */
+      /* ---------- 图片笔记：每张图按自身比例铺满屏宽 ---------- */
       var galleries = document.querySelectorAll('.image-gallery-container');
       if (galleries.length) {
-        var iRatio = imageRatioFromState(note) || domImageRatio();
-        if (iRatio > 0) {
-          var ihTarget = Math.round(Math.min(maxH, maxW / iRatio));
-          var imageChanged = false;
-          for (var gi = 0; gi < galleries.length; gi++) {
-            var gallery = galleries[gi];
-            if (isInsideComment(gallery)) {
+        var imageChanged = false;
+        var logRatio = fallbackRatio || 1;
+        var logHeight = 0;
+        for (var gi = 0; gi < galleries.length; gi++) {
+          var gallery = galleries[gi];
+          if (isInsideComment(gallery)) {
+            continue;
+          }
+          var boxes = gallery.querySelectorAll('.note-image-container');
+          if (!boxes.length) {
+            continue;
+          }
+          var trackers = gallery.querySelectorAll('.image-impression-tracker');
+          var activeTracker = pickActiveTracker(trackers, vw);
+          var firstHeight = 0;
+          var activeHeight = 0;
+          for (var ni = 0; ni < boxes.length; ni++) {
+            var box = boxes[ni];
+            if (isInsideComment(box)) {
               continue;
             }
-            /* 全屏图片模式站点本身已经给到接近整屏，不强行改小 */
-            if (gallery.querySelector('.full-screen-image')) {
+            var iRatio = containerImageRatio(box, ni, table, fallbackRatio);
+            if (!iRatio) {
+              clearMediaFit(box);
               continue;
             }
-            var fitNodes = gallery.querySelectorAll(
-              '.note-image-container,.onix-carousel-container'
-            );
-            for (var ni = 0; ni < fitNodes.length; ni++) {
-              if (setMediaFit(fitNodes[ni], 'image', maxW, ihTarget)) {
-                imageChanged = true;
-              }
+            var ih = Math.round(vw / iRatio);
+            if (setMediaFit(box, 'image', vw, ih)) {
+              imageChanged = true;
+            }
+            if (!firstHeight) {
+              firstHeight = ih;
+            }
+            if (activeTracker && activeTracker.contains && activeTracker.contains(box)) {
+              activeHeight = ih;
+            }
+            if (!logHeight) {
+              logHeight = ih;
+              logRatio = iRatio;
             }
           }
-          if (imageChanged) {
-            logMediaFit('image', iRatio, maxW, ihTarget, vw, vh);
+          if (!activeHeight) {
+            activeHeight = firstHeight;
           }
+          var carousels = gallery.querySelectorAll('.onix-carousel-container');
+          for (var ci = 0; ci < carousels.length; ci++) {
+            if (activeHeight && setMediaFit(carousels[ci], 'image', vw, activeHeight)) {
+              imageChanged = true;
+            }
+          }
+          if (activeHeight) {
+            logHeight = activeHeight;
+          }
+        }
+        if (imageChanged) {
+          logMediaFit('image', logRatio, vw, logHeight || Math.round(vw / logRatio), vw, vh);
         }
       }
     } catch (e) {
@@ -1083,6 +1241,18 @@
     }, 120);
   }
 
+  /* 手势滑动/轮播动画结束后再量一次，让轮播外框高度跟上当前图片 */
+  function scheduleMediaFitSettled() {
+    scheduleMediaFit();
+    if (mediaFitLateTimer) {
+      clearTimeout(mediaFitLateTimer);
+    }
+    mediaFitLateTimer = setTimeout(function () {
+      mediaFitLateTimer = 0;
+      fitNoteMedia();
+    }, 600);
+  }
+
   try {
     if (!window.__bataredMediaFitHooked) {
       window.__bataredMediaFitHooked = true;
@@ -1090,17 +1260,20 @@
       window.addEventListener('orientationchange', scheduleMediaFit);
       /* 图片/视频加载完成后才有真实分辨率，捕获阶段监听 load */
       document.addEventListener('load', scheduleMediaFit, true);
+      document.addEventListener('touchend', scheduleMediaFitSettled, true);
+      document.addEventListener('touchcancel', scheduleMediaFitSettled, true);
+      document.addEventListener('transitionend', scheduleMediaFitSettled, true);
       if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', scheduleMediaFit);
       } else {
         scheduleMediaFit();
       }
-      /* SPA 路由切换不会重新触发 onPageFinished，低频兜底检查 */
+      /* SPA 路由切换/懒加载不总会触发上述事件，低频兜底检查 */
       setInterval(function () {
         if (isNoteDetail()) {
           fitNoteMedia();
         }
-      }, 1000);
+      }, 500);
     }
   } catch (e3) {
   }
