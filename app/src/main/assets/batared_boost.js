@@ -86,12 +86,43 @@
     var cssCacheKey = null;
     var cssCacheValue = '';
 
+    /* 2.2.2：笔记详情首屏主媒体放大。
+       站点把图集/视频放在固定比例（约 4:3、min-height:75vw）的框里 contain 居中，
+       竖图 / 竖视频只占中间一小块。这里让主媒体按原始比例铺满屏宽、高度上限 86vh，
+       容器高度跟随内容；只作用于笔记详情主媒体容器，评论图片 / 头像不受影响。 */
+    var NOTE_MEDIA_CSS = ''
+        + '#noteContainer .note-slider,.note-detail .note-slider,.note-container .note-slider,'
+        + '#noteContainer .media-container,.note-detail .media-container,.note-container .media-container'
+        + '{width:100vw!important;max-width:100vw!important;min-width:0!important;'
+        + 'height:auto!important;min-height:0!important;max-height:none!important;'
+        + 'margin-left:calc(50% - 50vw)!important;margin-right:calc(50% - 50vw)!important;'
+        + 'box-sizing:border-box!important;}'
+        + '#noteContainer .note-slider .swiper-wrapper,.note-detail .note-slider .swiper-wrapper,'
+        + '.note-container .note-slider .swiper-wrapper,'
+        + '#noteContainer .note-slider .swiper-slide,.note-detail .note-slider .swiper-slide,'
+        + '.note-container .note-slider .swiper-slide'
+        + '{height:auto!important;min-height:0!important;}'
+        + '#noteContainer .note-slider .note-slider-img,.note-detail .note-slider .note-slider-img,'
+        + '.note-container .note-slider .note-slider-img,'
+        + '#noteContainer .note-slider .swiper-slide img,.note-detail .note-slider .swiper-slide img,'
+        + '.note-container .note-slider .swiper-slide img,'
+        + '#noteContainer .note-slider>img,.note-detail .note-slider>img,.note-container .note-slider>img,'
+        + '#noteContainer .media-container img:not([class*="arrow"]):not([class*="icon"]),'
+        + '.note-detail .media-container img:not([class*="arrow"]):not([class*="icon"]),'
+        + '.note-container .media-container img:not([class*="arrow"]):not([class*="icon"]),'
+        + '#noteContainer .media-container video,.note-detail .media-container video,.note-container .media-container video,'
+        + '#noteContainer .note-slider video,.note-detail .note-slider video,.note-container .note-slider video'
+        + '{width:100%!important;max-width:100vw!important;height:auto!important;max-height:86vh!important;'
+        + 'min-height:0!important;object-fit:contain!important;display:block!important;margin:0 auto!important;}'
+        + '#noteContainer .media-container video,.note-detail .media-container video,.note-container .media-container video'
+        + '{background:#000!important;}';
+
     function buildCss() {
         var key = (cfg.clean ? '1' : '0') + '|' + (cfg.hideHeader ? '1' : '0');
         if (key === cssCacheKey) {
             return cssCacheValue;
         }
-        var css = '';
+        var css = NOTE_MEDIA_CSS;
         if (cfg.clean) {
             css += ''
                 + '#noteContainer .comments-container,#noteContainer .comment-container,'

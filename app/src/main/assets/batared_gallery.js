@@ -12,6 +12,9 @@
  *     2.2.0 只扫 DOM 常常只拿到 1 张，画廊里自然就没法左右滑了。
  *   - 滑动改方向锁定 + 左右阈值/快速轻扫判定，滑动后吞掉兜底的 click，
  *     避免滑完被当成点击把画廊关掉。
+ * 2.2.2：
+ *   - 评论区图片也接管：点评论配图打开应用内画廊（同一条评论里的图可左右滑），
+ *     看图时返回手势只关图，不再退出笔记；返回键守卫已统一处理画廊状态。
  *
  * 与外壳脚本（injectMobileHelpers）里已有的 __bataredCloseMediaViewer /
  * openImageOverlay 互不冲突：沉浸浏览开启时让旧逻辑继续接管。
@@ -310,6 +313,71 @@
       }
     }
     return -1;
+  }
+
+  /* ---------- 评论区图片：单独收同一条评论里的图，返回手势也只关图 ---------- */
+
+  function commentContainerOf(img) {
+    if (!img || !img.closest) {
+      return null;
+    }
+    return img.closest('.comment-item,.parent-comment,.comment-inner-container,'
+      + '[class*="comment-item"],[class*="commentItem"]');
+  }
+
+  function isCommentMedia(img) {
+    if (!img || !commentContainerOf(img)) {
+      return false;
+    }
+    if (img.closest && img.closest('.avatar,.user-avatar,.author,.author-wrapper,.comment-header,'
+      + '.emoji,.emoticon,.sticker,[class*="avatar"],[class*="emoji"],[class*="sticker"]')) {
+      return false;
+    }
+    var cls = String(img.className || '') + ' ' + String((img.parentElement && img.parentElement.className) || '');
+    if (/avatar|icon|emoji|emoticon|sticker|logo|badge|qrcode|decode/i.test(cls)) {
+      return false;
+    }
+    var src = imgSource(img);
+    if (!src || (src.indexOf('http') !== 0 && src.indexOf('blob:') !== 0)) {
+      return false;
+    }
+    var rect = img.getBoundingClientRect ? img.getBoundingClientRect() : null;
+    if (!rect || rect.width < 48 || rect.height < 48) {
+      return false;
+    }
+    var w = img.naturalWidth || 0;
+    var h = img.naturalHeight || 0;
+    if (w > 0 && h > 0 && (w < 80 || h < 80)) {
+      return false;
+    }
+    return true;
+  }
+
+  function collectCommentImages(clicked) {
+    var box = commentContainerOf(clicked);
+    var urls = [];
+    var keys = {};
+    var paths = {};
+    var clickedUrl = imgSource(clicked);
+    if (box && box.querySelectorAll) {
+      var nodes = box.querySelectorAll('img');
+      for (var i = 0; i < nodes.length && urls.length < 12; i++) {
+        var node = nodes[i];
+        if (!isCommentMedia(node)) {
+          continue;
+        }
+        pushUrl(urls, keys, paths, imgSource(node));
+      }
+    }
+    if (!urls.length && clickedUrl) {
+      urls.push(clickedUrl);
+    }
+    var start = findUrlIndex(urls, urlKey(clickedUrl), urlPath(clickedUrl));
+    if (start < 0) {
+      start = 0;
+    }
+    log('collect comment=' + urls.length + ' start=' + (start + 1));
+    return { urls: urls, index: start };
   }
 
   /* 收集当前笔记里的所有图片地址，并定位被点击图片的下标 */
@@ -648,16 +716,37 @@
         }
         return;
       }
-      /* 沉浸浏览模式仍走外壳脚本自己的全屏逻辑 */
-      if (window.__bataredImmersiveEnabled) {
-        return;
-      }
       var target = event.target;
       if (!target || !target.closest) {
         return;
       }
       var img = target.closest('img');
-      if (!img || !isNoteMedia(img) || !isNoteDetail()) {
+      if (!img || !isNoteDetail()) {
+        return;
+      }
+      /* 2.2.2：评论区图片也交给应用内画廊，看图时返回手势只关图、不退出笔记；
+         评论图片不受沉浸浏览的旧逻辑影响，始终优先走这里。 */
+      if (commentContainerOf(img)) {
+        if (!isCommentMedia(img)) {
+          return;
+        }
+        var collectedComment = collectCommentImages(img);
+        if (!collectedComment.urls.length) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.stopImmediatePropagation) {
+          event.stopImmediatePropagation();
+        }
+        openGallery(collectedComment.urls, collectedComment.index);
+        return;
+      }
+      /* 沉浸浏览模式仍走外壳脚本自己的全屏逻辑 */
+      if (window.__bataredImmersiveEnabled) {
+        return;
+      }
+      if (!isNoteMedia(img)) {
         return;
       }
       var rect = img.getBoundingClientRect ? img.getBoundingClientRect() : null;

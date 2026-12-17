@@ -85,14 +85,14 @@ app/src/main/
 
 ## 版本
 
-当前 `2.2.1`（versionCode 233）。逐版变更见 [README-Batared.md](README-Batared.md) 与 [VERSION.txt](VERSION.txt)。
+当前 `2.2.2`（versionCode 234）。逐版变更见 [README-Batared.md](README-Batared.md) 与 [VERSION.txt](VERSION.txt)。
 
 ### 自动构建
 
 推送到 `main` 或在 Actions 页面手动触发 `Build APK` 工作流，会构建并上传两个产物：
 
-- `batared-2.2.1-standard-debug`（调试包）
-- `batared-2.2.1-standard-release`（优先用仓库 Secrets 里的固定发布密钥签名；未配置时回落到 debug 签名）
+- `batared-2.2.2-standard-debug`（调试包）
+- `batared-2.2.2-standard-release`（优先用仓库 Secrets 里的固定发布密钥签名；未配置时回落到 debug 签名）
 
 发布签名通过 4 个仓库 Secrets 提供：`KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`。
 工作流会把密钥库解码为 `release.keystore` 并生成 `keystore.properties`（两者都已被 `.gitignore` 忽略）。

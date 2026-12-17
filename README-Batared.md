@@ -1,4 +1,26 @@
-# Batared 2.2.1
+# Batared 2.2.2
+
+## 2.2.2 变化（笔记主媒体放大 + 评论区看图也走应用内画廊）
+
+### 一、进入笔记时主图 / 视频显示更大
+
+- 站点把笔记详情的主媒体放在约 4:3 的框里（`.media-container` 只给了 `min-height:75vw`、图片按 `contain` 居中），竖图 / 竖视频往往只占中间一小块。
+- `batared_boost.js` 的 `buildCss()` 现在**恒定**附带 `NOTE_MEDIA_CSS`（不再依赖纯净阅读 / 隐藏顶栏开关，未开纯净阅读也生效）：
+  - 主媒体容器（`.note-slider` / `.media-container`，限定在 `#noteContainer / .note-detail / .note-container` 内）改为 `width:100vw` 满屏宽、左右负边距处理父级内边距、高度跟随内容；
+  - 图片 / 视频 `width:100%`、`height:auto`、`max-height:86vh`、`object-fit:contain`，竖图按原始比例铺满屏宽；
+  - 轮播 `swiper-wrapper / swiper-slide` 高度改为 `auto`，避免被原固定高度框裁切；
+  - 排除 `.arrow / .icon` 等控件图，评论图片与头像不受影响；视频容器保黑底。
+- 沉浸浏览模式下原生会注入更完整的全屏样式（同优先级、后注入），行为不变。
+
+### 二、评论区图片：返回手势只关图
+
+- `batared_gallery.js` 新增评论区识别与收集：`commentContainerOf()` / `isCommentMedia()` / `collectCommentImages()`。
+  - 点击评论配图（≥48px，排除头像、表情、贴纸、图标、二维码）时优先拦截，改为应用内画廊打开；同一条评论下的多张配图可左右滑。
+  - 评论区分支放在沉浸浏览判断之前，避免旧查看器/旧返回逻辑把帖子退掉。
+  - 返回手势仍统一走 `window.__bataredHandleBack()` → 画廊开着就只关画廊返回 `gallery`，笔记不动。
+  - 日志新增 `Gallery: collect comment=N start=P`。
+
+- 版本号：`versionName 2.2.2`、`versionCode 234`（`SettingsActivity.DISPLAY_BUILD_NUMBER` 同步为 234）。
 
 ## 2.2.1 变化（恢复图集内左右滑切图）
 
