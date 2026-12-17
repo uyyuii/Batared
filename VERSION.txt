@@ -1,15 +1,20 @@
-显示版本：2.2.2
-安装版本码：234
+显示版本：2.2.3
+安装版本码：235
 源码基线：Batared 1.7.19 (117)
 本版源码起点：2.1.0 (222)（该分支本身从 2.0.10/211 起线，未包含 2.0.11~2.0.15 各分支改动）
 包名：com.batared
 构建日期：2026-12-17
 
-本版变化（2.2.2，相对 2.2.1）：笔记主图/视频放大显示；评论区图片返回只关图。
-M1 batared_boost.js buildCss 恒定注入 NOTE_MEDIA_CSS：主媒体容器满屏宽、高度跟随内容，
-   图片/视频 width:100%; height:auto; max-height:86vh; contain；swiper 高度 auto。
-C1 batared_gallery.js 接管评论区配图点击（同条评论多图可左右滑，排除头像/表情/图标），
-   返回手势只关画廊不退出笔记；评论区分支优先于沉浸浏览旧逻辑。
+本版变化（2.2.3，相对 2.2.2）：修复进入笔记后图片/视频全不显示；改为按真实比例等比放大。
+M1 移除 batared_boost.js 的 NOTE_MEDIA_CSS：它用 height:auto!important;min-height:0!important
+   覆盖站点写在 .media-container 等容器上的内联宽高，容器里绝对定位的媒体被压成 0 高，
+   再被 .stage-box{overflow:hidden} 裁掉 -> 图片/视频整块消失。
+M2 batared_gallery.js 新增 MediaFit：按首图/视频真实宽高比等比适配到 100vw x 88vh：
+   视频设置 .media-container 宽高；图片设置 .note-image-container/.onix-carousel-container 高。
+M3 仅对 data-batared-fit 节点用 CSS 变量生效；显式像素高度不塌陷；sticky 吸顶与全屏图跳过。
+M4 resize/orientation/load 事件 + 每秒低频兜底；日志 Gallery: media-fit ...。
+
+【历史：2.2.2 变化（相对 2.2.1）】笔记主图/视频放大显示（该 CSS 方案导致媒体空白，已在 2.2.3 移除）；评论区图片返回只关图。
 
 【2.2.1 变化（相对 2.2.0）】恢复笔记图集内左右滑切图（状态树 imageList + 地址归一化 + 手势重写）。
 G1 图片列表优先取 __INITIAL_STATE__.note.noteDetailMap[笔记id].note.imageList（按 id 校验），

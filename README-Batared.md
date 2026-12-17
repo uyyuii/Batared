@@ -1,4 +1,23 @@
-# Batared 2.2.2
+# Batared 2.2.3
+
+## 2.2.3 变化（修复笔记图片/视频全不显示；改为等比放大）
+
+### 原因
+
+- 2.2.2 的 `NOTE_MEDIA_CSS` 对 `.media-container` 等容器强制写 `height:auto!important; min-height:0!important; width:100vw!important`，覆盖了站点脚本写在容器上的内联宽高。
+- 站点笔记详情的主媒体容器里，图片 / 视频 / 封面都是绝对定位（`.absolute-fill`、`.img-box`、`.note-image-box`）。容器被压成高度 0 后，又被 `.stage-box{overflow:hidden}` 裁掉，所以进入笔记正文时图片和视频整块都不显示。
+- 站点当前详情页实际使用的是 `.stage-box > .media-container`（视频）与 `.image-gallery-container .note-image-container`（图片），`note-slider` 等旧类名已不存在。
+
+### 修复
+
+| # | 位置 | 改动 |
+|---|---|---|
+| M1 | `batared_boost.js` | 移除 `NOTE_MEDIA_CSS` 注入，`buildCss()` 恢复为只输出纯净阅读 / 隐藏顶栏样式，不再动站点媒体容器高度 |
+| M2 | `batared_gallery.js` 新增 MediaFit | 按笔记首图 / 视频的**真实宽高比**，把容器尺寸等比适配到 `100vw × 88vh` 内：视频同时设置 `.media-container` 宽高；图片只设置 `.note-image-container` / `.onix-carousel-container` 高度（保持满宽 `100vw`）；竖图不再被 4:3 框压小，竖视频不再被 100vw 高度上限压小 |
+| M3 | 安全约束 | 只对打了 `data-batared-fit` 的节点用 CSS 变量生效，未匹配前完全走站点原样式；容器始终是显式像素高度，子元素绝对定位不会塌陷；吸顶小窗（style 含 sticky）与全屏图片模式跳过不改；只在笔记详情执行，排除评论区 |
+| M4 | 动态适配 | 监听 resize / orientationchange / 捕获阶段 load，并每秒低频兜底（适配 SPA 路由切换与图片懒加载后才知道真实比例）；日志输出 `Gallery: media-fit image/video ratio=... box=...` 供核对 |
+
+- 版本号：`versionName 2.2.3`、`versionCode 235`（`SettingsActivity.DISPLAY_BUILD_NUMBER` 同步为 235）。
 
 ## 2.2.2 变化（笔记主媒体放大 + 评论区看图也走应用内画廊）
 

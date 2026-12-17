@@ -15,6 +15,10 @@
  * 2.2.2：
  *   - 评论区图片也接管：点评论配图打开应用内画廊（同一条评论里的图可左右滑），
  *     看图时返回手势只关图，不再退出笔记；返回键守卫已统一处理画廊状态。
+ * 2.2.3：
+ *   - 去掉 2.2.2 里会压塌媒体容器的 NOTE_MEDIA_CSS（导致笔记图片/视频全不显示）。
+ *   - 新增 MediaFit：按首图/视频的真实宽高比，把容器等比放大到 100vw × 88vh
+ *     以内（只覆盖容器高度/视频宽高，保留站点自己的绝对定位与懒加载结构）。
  *
  * 与外壳脚本（injectMobileHelpers）里已有的 __bataredCloseMediaViewer /
  * openImageOverlay 互不冲突：沉浸浏览开启时让旧逻辑继续接管。
@@ -770,4 +774,334 @@
     } catch (e) {
     }
   }, true);
+
+  /* ================= MediaFit：笔记首屏媒体等比放大（2.2.3） =================
+   * 站点的笔记详情：
+   *   - 图片：.image-gallery-container .note-image-container（内联 width/height 由 JS 写入，
+   *     高图被压到 4:3 框 133.33vw；图片在 .note-image-box 里进行绝对定位）
+   *   - 视频：.stage-box > .media-container（内联 width/height 由 JS 写入，
+   *     竖视频高度上限 100vw；video / poster 是 absolute-fill）
+   * 2.2.2 用 height:auto!important 覆盖这些内联高度，绝对定位的子元素把容器撑成 0，
+   * 再被 .stage-box{overflow:hidden} 裁掉，于是整块不显示。
+   * 这里改为只用 CSS 变量把容器高度设为「按真实比例铺满 100vw × 88vh」的显式像素值，
+   * 容器始终有明确高度，子元素 absolute-fill 也能正常显示。
+   */
+
+  var mediaFitStyleReady = false;
+  var mediaFitTimer = 0;
+  var mediaFitLogKey = '';
+
+  function ensureMediaFitStyle() {
+    if (mediaFitStyleReady && document.getElementById('batared-media-fit-style')) {
+      return;
+    }
+    if (document.getElementById('batared-media-fit-style')) {
+      mediaFitStyleReady = true;
+      return;
+    }
+    var parent = document.head || document.documentElement;
+    if (!parent) {
+      return;
+    }
+    var style = document.createElement('style');
+    style.id = 'batared-media-fit-style';
+    /* 注意：这里只对打了 data-batared-fit 的节点生效，未处理前页面完全走站点原样式 */
+    style.textContent = ''
+      + '.note-image-container[data-batared-fit="image"],'
+      + '.onix-carousel-container[data-batared-fit="image"]'
+      + '{height:var(--batared-fit-h)!important;}'
+      + '.stage-box>.media-container[data-batared-fit="video"]'
+      + '{width:var(--batared-fit-w)!important;'
+      + 'height:var(--batared-fit-h)!important;'
+      + 'min-height:var(--batared-fit-h)!important;'
+      + 'max-width:100vw!important;max-height:88vh!important;}';
+    parent.appendChild(style);
+    mediaFitStyleReady = true;
+  }
+
+  function positiveNumber(value) {
+    var n = Number(value);
+    return isFinite(n) && n > 0 ? n : 0;
+  }
+
+  function isInsideComment(el) {
+    try {
+      return !!(el && el.closest && el.closest(
+        '.comments-container,.comment-item,.comment-container,.parent-comment,.comment-inner-container'
+      ));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function videoRatioFromState(note) {
+    if (!note || !note.video) {
+      return 0;
+    }
+    var v = note.video || {};
+    var media = v.media || {};
+    var videoObj = media.video || v.video || {};
+    var stream = videoObj.stream || media.stream || v.stream || {};
+    var arrays = [stream.h264, stream.h265, stream.av1, stream.h266,
+      stream.h265_hdr, stream.avc, media.stream, v.stream];
+    for (var i = 0; i < arrays.length; i++) {
+      var arr = arrays[i];
+      if (!arr || !arr.length) {
+        continue;
+      }
+      for (var j = 0; j < arr.length; j++) {
+        var item = arr[j] || {};
+        var w = positiveNumber(item.width);
+        var h = positiveNumber(item.height);
+        if (w && h) {
+          return w / h;
+        }
+      }
+    }
+    var vw = positiveNumber(v.width);
+    var vh = positiveNumber(v.height);
+    if (vw && vh) {
+      return vw / vh;
+    }
+    var mw = positiveNumber(media.width);
+    var mh = positiveNumber(media.height);
+    if (mw && mh) {
+      return mw / mh;
+    }
+    var posterRatio = positiveNumber(v.posterRatio);
+    if (posterRatio) {
+      return posterRatio;
+    }
+    return 0;
+  }
+
+  function domVideoRatio() {
+    var video = document.querySelector('.stage-box .media-container video');
+    if (video) {
+      var w = positiveNumber(video.videoWidth);
+      var h = positiveNumber(video.videoHeight);
+      if (w && h) {
+        return w / h;
+      }
+    }
+    var img = document.querySelector(
+      '.stage-box .media-container img.img-box,.stage-box .media-container img'
+    );
+    if (img) {
+      var nw = positiveNumber(img.naturalWidth);
+      var nh = positiveNumber(img.naturalHeight);
+      if (nw && nh) {
+        return nw / nh;
+      }
+    }
+    return 0;
+  }
+
+  function imageRatioFromState(note) {
+    if (!note) {
+      return 0;
+    }
+    var list = note.imageList || note.images || [];
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i] || {};
+      var w = positiveNumber(item.width);
+      var h = positiveNumber(item.height);
+      if (w && h) {
+        return w / h;
+      }
+    }
+    return 0;
+  }
+
+  function domImageRatio() {
+    var nodes = document.querySelectorAll('.image-gallery-container img');
+    for (var i = 0; i < nodes.length && i < 12; i++) {
+      var img = nodes[i];
+      if (!img || /icon|emoji|avatar|logo|badge/i.test(String(img.className || ''))) {
+        continue;
+      }
+      var w = positiveNumber(img.naturalWidth);
+      var h = positiveNumber(img.naturalHeight);
+      if (w && h) {
+        return w / h;
+      }
+    }
+    return 0;
+  }
+
+  function setMediaFit(el, kind, width, height) {
+    try {
+      if (!el || !el.style) {
+        return false;
+      }
+      var hs = Math.round(height) + 'px';
+      var changed = false;
+      if (el.getAttribute('data-batared-fit') !== kind) {
+        el.setAttribute('data-batared-fit', kind);
+        changed = true;
+      }
+      if (el.style.getPropertyValue('--batared-fit-h') !== hs) {
+        el.style.setProperty('--batared-fit-h', hs);
+        changed = true;
+      }
+      if (kind === 'video') {
+        var ws = Math.round(width) + 'px';
+        if (el.style.getPropertyValue('--batared-fit-w') !== ws) {
+          el.style.setProperty('--batared-fit-w', ws);
+          changed = true;
+        }
+      }
+      return changed;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function clearMediaFit(el) {
+    try {
+      if (!el) {
+        return;
+      }
+      el.removeAttribute('data-batared-fit');
+      el.style.removeProperty('--batared-fit-h');
+      el.style.removeProperty('--batared-fit-w');
+    } catch (e) {
+    }
+  }
+
+  function logMediaFit(kind, ratio, width, height, vw, vh) {
+    var key = kind + ':' + Math.round(ratio * 1000) + ':' + Math.round(width) + 'x'
+      + Math.round(height) + '@' + vw + 'x' + vh;
+    if (key === mediaFitLogKey) {
+      return;
+    }
+    mediaFitLogKey = key;
+    log('media-fit ' + kind + ' ratio=' + (Math.round(ratio * 1000) / 1000)
+      + ' box=' + Math.round(width) + 'x' + Math.round(height)
+      + ' viewport=' + vw + 'x' + vh);
+  }
+
+  function fitNoteMedia() {
+    try {
+      if (!isNoteDetail()) {
+        return;
+      }
+      var vw = positiveNumber(window.innerWidth)
+        || (document.documentElement && document.documentElement.clientWidth) || 0;
+      var vh = positiveNumber(window.innerHeight)
+        || (document.documentElement && document.documentElement.clientHeight) || 0;
+      if (!vw || !vh) {
+        return;
+      }
+      var note = null;
+      try {
+        note = noteFromState();
+      } catch (e) {
+        note = null;
+      }
+      var maxW = vw;
+      var maxH = Math.round(vh * 0.88);
+
+      /* ---------- 视频笔记：按比例放大 .media-container ---------- */
+      var videoStages = document.querySelectorAll('.stage-box > .media-container');
+      if (videoStages.length) {
+        var vRatio = videoRatioFromState(note) || domVideoRatio();
+        if (vRatio > 0) {
+          var vhTarget = Math.min(maxH, maxW / vRatio);
+          var vwTarget = vhTarget * vRatio;
+          if (vwTarget > maxW) {
+            vwTarget = maxW;
+            vhTarget = vwTarget / vRatio;
+          }
+          var videoChanged = false;
+          for (var vi = 0; vi < videoStages.length; vi++) {
+            var stage = videoStages[vi];
+            if (isInsideComment(stage)) {
+              continue;
+            }
+            if (stage.getAttribute('data-batared-fit') !== 'video') {
+              ensureMediaFitStyle();
+            }
+            /* 站点开启吸顶小窗时 inline style 会是 sticky 高度，交还给站点自己控制 */
+            var inlineH = String(stage.style && stage.style.height || '');
+            var inlineW = String(stage.style && stage.style.width || '');
+            if (/sticky/i.test(inlineH) || /sticky/i.test(inlineW)) {
+              clearMediaFit(stage);
+              continue;
+            }
+            if (setMediaFit(stage, 'video', vwTarget, vhTarget)) {
+              videoChanged = true;
+            }
+          }
+          if (videoChanged) {
+            logMediaFit('video', vRatio, vwTarget, vhTarget, vw, vh);
+          }
+        }
+      }
+
+      /* ---------- 图片笔记：按首图比例放大高度（宽仍为 100vw） ---------- */
+      var galleries = document.querySelectorAll('.image-gallery-container');
+      if (galleries.length) {
+        var iRatio = imageRatioFromState(note) || domImageRatio();
+        if (iRatio > 0) {
+          var ihTarget = Math.round(Math.min(maxH, maxW / iRatio));
+          var imageChanged = false;
+          for (var gi = 0; gi < galleries.length; gi++) {
+            var gallery = galleries[gi];
+            if (isInsideComment(gallery)) {
+              continue;
+            }
+            /* 全屏图片模式站点本身已经给到接近整屏，不强行改小 */
+            if (gallery.querySelector('.full-screen-image')) {
+              continue;
+            }
+            var fitNodes = gallery.querySelectorAll(
+              '.note-image-container,.onix-carousel-container'
+            );
+            for (var ni = 0; ni < fitNodes.length; ni++) {
+              if (setMediaFit(fitNodes[ni], 'image', maxW, ihTarget)) {
+                imageChanged = true;
+              }
+            }
+          }
+          if (imageChanged) {
+            logMediaFit('image', iRatio, maxW, ihTarget, vw, vh);
+          }
+        }
+      }
+    } catch (e) {
+    }
+  }
+
+  function scheduleMediaFit() {
+    if (mediaFitTimer) {
+      return;
+    }
+    mediaFitTimer = setTimeout(function () {
+      mediaFitTimer = 0;
+      fitNoteMedia();
+    }, 120);
+  }
+
+  try {
+    if (!window.__bataredMediaFitHooked) {
+      window.__bataredMediaFitHooked = true;
+      window.addEventListener('resize', scheduleMediaFit);
+      window.addEventListener('orientationchange', scheduleMediaFit);
+      /* 图片/视频加载完成后才有真实分辨率，捕获阶段监听 load */
+      document.addEventListener('load', scheduleMediaFit, true);
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', scheduleMediaFit);
+      } else {
+        scheduleMediaFit();
+      }
+      /* SPA 路由切换不会重新触发 onPageFinished，低频兜底检查 */
+      setInterval(function () {
+        if (isNoteDetail()) {
+          fitNoteMedia();
+        }
+      }, 1000);
+    }
+  } catch (e3) {
+  }
 })();
