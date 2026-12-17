@@ -22,6 +22,11 @@
  *   - 修复图片笔记从未注入 MediaFit 样式的问题；每个 slide 按图片自身比例铺满屏宽
  *     （宽 100vw、高 = 100vw/比例），不再共用首图比例或受 88vh 上限压缩；
  *   - 同步轮播外框高度到当前可见图片，视频容器/poster 也按自身比例铺满屏宽。
+ * 2.2.5：
+ *   - 2.2.4 只匹配 .image-gallery-container，桌面 UA 下新版图片笔记页实际是
+ *     .image-swiper-container（且站点强制 .note-image-container{height:500PX!important}）；
+ *     现在两套结构都处理，按自身比例铺满屏宽，并同步轮播外框/滑块高度；
+ *   - 修复 MediaFit 里重名的 stateImageList(note) 覆盖画廊收集状态树图片的 stateImageList()。
  *
  * 与外壳脚本（injectMobileHelpers）里已有的 __bataredCloseMediaViewer /
  * openImageOverlay 互不冲突：沉浸浏览开启时让旧逻辑继续接管。
@@ -778,25 +783,24 @@
     }
   }, true);
 
-  /* ================= MediaFit：笔记正文图片/视频按自身比例铺满屏宽（2.2.4） =================
-   * 站点结构：
-   *   - 图片：.image-gallery-container 里每个 slide 一个 .note-image-container，站点用
-   *     images[0] 的宽高比给所有 slide 写同一个内联高度；比例 < 3/4 时高度被钳在
-   *     133.33vw（3:4），而图片 .long-size-image 是 height:100%;width:auto，结果
-   *     两侧露出纯色背景、图片本身只占屏宽的一部分；全屏图模式容器高度取
-   *     max(100vh-58px, 比例高度)，上下也会留出大块纯色背景。
-   *   - 视频：.stage-box > .media-container 内联宽高同样按 3:4 钳制（竖视频变窄），
-   *     内部 poster 图 .img-box 的宽高还写在内联 style 上。
-   * 2.2.3 的遗漏：图片分支从未调用 ensureMediaFitStyle()，样式规则没有真正注入；
-   * 并且整个图集共用首图比例，还受 88vh 高度上限限制。
-   * 2.2.4：
-   *   - 进入 fitNoteMedia 先确保样式注入；
-   *   - 每个 .note-image-container / 视频容器都按自身比例：宽 = 100vw，高 = 100vw/比例，
-   *     不再用 88vh 压高度、不再共用首图比例；
-   *   - 图片比例优先按 DOM <img> 与状态树 URL 对应，其次按 data-idx / slide 顺序；
-   *   - 强制容器内的图片、视频 poster 铺满容器，消除固定比例纯色背景留下的空隙；
-   *   - 轮播外框 .onix-carousel-container 的高度同步到当前可见图片的高度；
-   *   - load / resize / orientationchange / touchend / transitionend + 低频轮询兜底。
+  /* ================= MediaFit：笔记正文图片/视频按自身比例铺满屏宽（2.2.5） =================
+   * 2.2.4 没生效的原因：桌面版笔记详情（本应用固定用桌面 UA）用的是新版图片笔记页：
+   *   .image-note-detail-container.bg-gray（#fafafa 灰底）
+   *     > .image-swiper-container（白底，站点 CSS 强制 .note-image-container{height:500PX!important}）
+   *       > .carousel-wrapper > .carousel-container > .carousel-item > .note-image-container
+   *   旧版/移动版才是 .image-gallery-container > .onix-carousel-container > ... 。
+   *   2.2.4 只处理 .image-gallery-container，在新版页面里一个节点都找不到，所以界面毫无变化；
+   *   另外 2.2.4 在 MediaFit 里重声明了同名 stateImageList(note)，把前面收集图片用的
+   *   stateImageList() 覆盖掉了（连带影响画廊读状态树）。
+   * 2.2.5：
+   *   - 两套结构都处理：.image-swiper-container（新版桌面笔记页）+ .image-gallery-container（旧/移动版）；
+   *   - 每条 .note-image-container 都按自身比例算高：宽 100vw、高 100vw/比例，
+   *     用更高特异性 !important 压过站点的 500PX!important（图片宽 = 手机屏宽、高随图片比例）；
+   *   - 同步 .carousel-item/.single-image-container/.carousel-wrapper/.carousel-container 以及
+   *     .image-swiper-container 高度为当前可见图片高度；
+   *   - 强制 .note-image-box img 宽高 100% / object-fit:contain，填满按自身比例算出的容器；
+   *   - 修复 MediaFit 内部 stateImageList 重名 → noteImageList；
+   *   - 仍保留视频容器按自身比例铺满屏宽的逻辑。
    */
 
   var mediaFitStyleReady = false;
@@ -818,14 +822,32 @@
     }
     var style = document.createElement('style');
     style.id = 'batared-media-fit-style';
-    /* 只对打了 data-batared-fit 的节点生效，未处理前页面完全走站点原样式 */
+    /* 只对打了 data-batared-fit 的节点生效，未处理前页面完全走站点原样式。
+       .image-swiper-container .note-image-container 的选择器要压过站点
+       `.image-swiper-container[data-v-666382ee] .note-image-container{height:500PX!important}`。 */
     style.textContent = ''
-      + '.image-gallery-container .note-image-container[data-batared-fit="image"]'
+      + '.image-gallery-container .note-image-container[data-batared-fit="image"],'
+      + '.image-swiper-container .note-image-container[data-batared-fit="image"],'
+      + '.single-image-container .note-image-container[data-batared-fit="image"],'
+      + '.carousel-item .note-image-container[data-batared-fit="image"],'
+      + '.note-image-container[data-batared-fit="image"]'
       + '{width:100vw!important;height:var(--batared-fit-h)!important;'
       + 'max-height:none!important;min-height:0!important;}'
-      + '.image-gallery-container .note-image-container[data-batared-fit="image"] .note-image-box img'
+      + '.note-image-container[data-batared-fit="image"] .note-image-box img,'
+      + '.note-image-container[data-batared-fit="image"] .note-image-box .long-size-image,'
+      + '.note-image-container[data-batared-fit="image"] .note-image-box .wide-size-image,'
+      + '.note-image-container[data-batared-fit="image"] .note-image-box .full-screen-image'
       + '{width:100%!important;height:100%!important;max-width:none!important;'
       + 'max-height:none!important;object-fit:contain!important;}'
+      + '.image-swiper-container .carousel-item[data-batared-fit="image"],'
+      + '.image-swiper-container .single-image-container[data-batared-fit="image"]'
+      + '{height:var(--batared-fit-h)!important;max-height:none!important;'
+      + 'min-height:0!important;overflow:hidden!important;}'
+      + '.image-swiper-container[data-batared-fit="image"],'
+      + '.image-swiper-container .carousel-wrapper[data-batared-fit="image"],'
+      + '.image-swiper-container .carousel-container[data-batared-fit="image"]'
+      + '{height:var(--batared-fit-h)!important;max-height:none!important;'
+      + 'min-height:0!important;overflow:hidden!important;}'
       + '.image-gallery-container .onix-carousel-container[data-batared-fit="image"]'
       + '{height:var(--batared-fit-h)!important;max-height:none!important;}'
       + '.stage-box>.media-container[data-batared-fit="video"]'
@@ -916,7 +938,8 @@
     return 0;
   }
 
-  function stateImageList(note) {
+  /* 注意：别和上面收集画廊用的 stateImageList() 重名，同名函数声明会互相覆盖 */
+  function noteImageList(note) {
     if (!note) {
       return [];
     }
@@ -949,7 +972,7 @@
 
   function buildStateImageTable(note) {
     var table = { byIndex: [], byPath: {} };
-    var list = stateImageList(note);
+    var list = noteImageList(note);
     for (var i = 0; i < list.length; i++) {
       var item = list[i] || {};
       var ratio = safeRatio(item.width, item.height);
@@ -970,7 +993,10 @@
   }
 
   function domImageRatio() {
-    var nodes = document.querySelectorAll('.image-gallery-container img');
+    var nodes = document.querySelectorAll(
+      '.note-image-container img,.image-swiper-container img,.image-gallery-container img,'
+      + 'img.long-size-image,img.wide-size-image'
+    );
     for (var i = 0; i < nodes.length && i < 12; i++) {
       var img = nodes[i];
       if (!img || /icon|emoji|avatar|logo|badge/i.test(String(img.className || ''))) {
@@ -984,8 +1010,47 @@
     return 0;
   }
 
-  /* 每个 slide 容器各自算比例：状态树同 URL > data-idx/顺序位置 > DOM 图片实际分辨率 > 兜底 */
-  function containerImageRatio(container, orderIndex, table, fallbackRatio) {
+  /* 容器在所属轮播里的顺序号：优先 data-idx，其次同组内第几个 .note-image-container */
+  function containerOrderIndex(container) {
+    try {
+      var holder = container.closest ? container.closest('[data-idx]') : null;
+      if (holder) {
+        var raw = holder.getAttribute('data-idx');
+        if (raw !== null && raw !== '' && isFinite(Number(raw))) {
+          return Number(raw);
+        }
+      }
+      var item = container.closest ? container.closest('.carousel-item') : null;
+      if (item && item.parentElement) {
+        var items = item.parentElement.children || [];
+        var k = 0;
+        for (var i = 0; i < items.length; i++) {
+          if (items[i] === item) {
+            return k;
+          }
+          if (items[i].className && (' ' + items[i].className + ' ').indexOf(' carousel-item ') >= 0) {
+            k += 1;
+          }
+        }
+      }
+      var scope = container.closest
+        ? container.closest('.image-swiper-container,.image-gallery-container,.single-image-container')
+        : null;
+      if (scope && scope.querySelectorAll) {
+        var boxes = scope.querySelectorAll('.note-image-container');
+        for (var j = 0; j < boxes.length; j++) {
+          if (boxes[j] === container) {
+            return j;
+          }
+        }
+      }
+    } catch (e) {
+    }
+    return 0;
+  }
+
+  /* 每个容器各自算比例：状态树同 URL > data-idx/顺序位置 > DOM 图片实际分辨率 > 兜底 */
+  function containerImageRatio(container, table, fallbackRatio) {
     var img = null;
     try {
       img = container.querySelector ? container.querySelector('img') : null;
@@ -1004,28 +1069,13 @@
       }
     }
 
-    var idx = -1;
-    try {
-      var holder = container.closest ? container.closest('[data-idx]') : null;
-      if (holder) {
-        var raw = holder.getAttribute('data-idx');
-        if (raw !== null && raw !== '' && isFinite(Number(raw))) {
-          idx = Number(raw);
-        }
-      }
-    } catch (e3) {
-      idx = -1;
-    }
-    if (idx < 0) {
-      idx = orderIndex;
-    }
-
     if (src && src.indexOf('data:') !== 0) {
       var path = urlPath(src);
       if (path && table.byPath[path]) {
         return table.byPath[path];
       }
     }
+    var idx = containerOrderIndex(container);
     if (idx >= 0 && idx < table.byIndex.length && table.byIndex[idx]) {
       return table.byIndex[idx];
     }
@@ -1033,6 +1083,13 @@
       var ratio = safeRatio(img.naturalWidth, img.naturalHeight);
       if (ratio) {
         return ratio;
+      }
+      try {
+        var attrRatio = safeRatio(img.getAttribute('width'), img.getAttribute('height'));
+        if (attrRatio) {
+          return attrRatio;
+        }
+      } catch (e4) {
       }
     }
     return fallbackRatio || 0;
@@ -1114,6 +1171,139 @@
       + ' viewport=' + vw + 'x' + vh);
   }
 
+  /* 新版桌面笔记页：.image-swiper-container > .carousel-wrapper/.single-image-container
+     > .carousel-container > .carousel-item > .note-image-container */
+  function fitSwiper(swiper, table, fallbackRatio, vw, vh, counter) {
+    var boxes = swiper.querySelectorAll('.note-image-container');
+    if (!boxes.length) {
+      return false;
+    }
+    var changed = false;
+    var activeHeight = 0;
+    var activeRatio = fallbackRatio || 1;
+    var activeDist = Infinity;
+    for (var i = 0; i < boxes.length; i++) {
+      var box = boxes[i];
+      if (isInsideComment(box)) {
+        continue;
+      }
+      var iRatio = containerImageRatio(box, table, fallbackRatio);
+      if (!iRatio && counter && counter.total) {
+        iRatio = counter.ratioOf(i);
+      }
+      if (!iRatio) {
+        clearMediaFit(box);
+        continue;
+      }
+      var ih = Math.round(vw / iRatio);
+      if (setMediaFit(box, 'image', vw, ih)) {
+        changed = true;
+      }
+      try {
+        var item = box.closest ? box.closest('.carousel-item') : null;
+        if (item && setMediaFit(item, 'image', vw, ih)) {
+          changed = true;
+        }
+        var single = box.closest ? box.closest('.single-image-container') : null;
+        if (single && setMediaFit(single, 'image', vw, ih)) {
+          changed = true;
+        }
+      } catch (e) {
+      }
+      var rect = null;
+      try {
+        rect = box.getBoundingClientRect();
+      } catch (e2) {
+        rect = null;
+      }
+      var dist = Infinity;
+      if (rect && rect.width > 0) {
+        dist = Math.abs((rect.left + rect.right) / 2 - vw / 2);
+      }
+      if (dist < activeDist) {
+        activeDist = dist;
+        activeHeight = ih;
+        activeRatio = iRatio;
+      }
+    }
+    if (!activeHeight) {
+      return changed;
+    }
+    if (setMediaFit(swiper, 'image', vw, activeHeight)) {
+      changed = true;
+    }
+    var wraps = swiper.querySelectorAll('.carousel-wrapper,.carousel-container,.carousel-item');
+    for (var w = 0; w < wraps.length; w++) {
+      /* .carousel-item 高度各自处理过，这里别再统一压成当前活动图高度 */
+      if (wraps[w].className && (' ' + wraps[w].className + ' ').indexOf(' carousel-item ') >= 0) {
+        continue;
+      }
+      if (setMediaFit(wraps[w], 'image', vw, activeHeight)) {
+        changed = true;
+      }
+    }
+    if (changed) {
+      logMediaFit('image', activeRatio, vw, activeHeight, vw, vh);
+    }
+    return changed;
+  }
+
+  /* 旧版/移动版：.image-gallery-container > .onix-carousel-wrapper > .onix-carousel-container */
+  function fitGallery(gallery, table, fallbackRatio, vw, vh) {
+    var boxes = gallery.querySelectorAll('.note-image-container');
+    if (!boxes.length) {
+      return false;
+    }
+    var changed = false;
+    var logRatio = fallbackRatio || 1;
+    var logHeight = 0;
+    var trackers = gallery.querySelectorAll('.image-impression-tracker');
+    var activeTracker = pickActiveTracker(trackers, vw);
+    var firstHeight = 0;
+    var activeHeight = 0;
+    for (var ni = 0; ni < boxes.length; ni++) {
+      var box = boxes[ni];
+      if (isInsideComment(box)) {
+        continue;
+      }
+      var iRatio = containerImageRatio(box, table, fallbackRatio);
+      if (!iRatio) {
+        clearMediaFit(box);
+        continue;
+      }
+      var ih = Math.round(vw / iRatio);
+      if (setMediaFit(box, 'image', vw, ih)) {
+        changed = true;
+      }
+      if (!firstHeight) {
+        firstHeight = ih;
+      }
+      if (activeTracker && activeTracker.contains && activeTracker.contains(box)) {
+        activeHeight = ih;
+      }
+      if (!logHeight) {
+        logHeight = ih;
+        logRatio = iRatio;
+      }
+    }
+    if (!activeHeight) {
+      activeHeight = firstHeight;
+    }
+    var carousels = gallery.querySelectorAll('.onix-carousel-container');
+    for (var ci = 0; ci < carousels.length; ci++) {
+      if (activeHeight && setMediaFit(carousels[ci], 'image', vw, activeHeight)) {
+        changed = true;
+      }
+    }
+    if (activeHeight) {
+      logHeight = activeHeight;
+    }
+    if (changed) {
+      logMediaFit('image', logRatio, vw, logHeight || Math.round(vw / logRatio), vw, vh);
+    }
+    return changed;
+  }
+
   function fitNoteMedia() {
     try {
       if (!isNoteDetail()) {
@@ -1167,64 +1357,53 @@
       }
 
       /* ---------- 图片笔记：每张图按自身比例铺满屏宽 ---------- */
-      var galleries = document.querySelectorAll('.image-gallery-container');
-      if (galleries.length) {
-        var imageChanged = false;
-        var logRatio = fallbackRatio || 1;
-        var logHeight = 0;
-        for (var gi = 0; gi < galleries.length; gi++) {
-          var gallery = galleries[gi];
-          if (isInsideComment(gallery)) {
-            continue;
-          }
-          var boxes = gallery.querySelectorAll('.note-image-container');
-          if (!boxes.length) {
-            continue;
-          }
-          var trackers = gallery.querySelectorAll('.image-impression-tracker');
-          var activeTracker = pickActiveTracker(trackers, vw);
-          var firstHeight = 0;
-          var activeHeight = 0;
-          for (var ni = 0; ni < boxes.length; ni++) {
-            var box = boxes[ni];
-            if (isInsideComment(box)) {
-              continue;
-            }
-            var iRatio = containerImageRatio(box, ni, table, fallbackRatio);
-            if (!iRatio) {
-              clearMediaFit(box);
-              continue;
-            }
-            var ih = Math.round(vw / iRatio);
-            if (setMediaFit(box, 'image', vw, ih)) {
-              imageChanged = true;
-            }
-            if (!firstHeight) {
-              firstHeight = ih;
-            }
-            if (activeTracker && activeTracker.contains && activeTracker.contains(box)) {
-              activeHeight = ih;
-            }
-            if (!logHeight) {
-              logHeight = ih;
-              logRatio = iRatio;
-            }
-          }
-          if (!activeHeight) {
-            activeHeight = firstHeight;
-          }
-          var carousels = gallery.querySelectorAll('.onix-carousel-container');
-          for (var ci = 0; ci < carousels.length; ci++) {
-            if (activeHeight && setMediaFit(carousels[ci], 'image', vw, activeHeight)) {
-              imageChanged = true;
-            }
-          }
-          if (activeHeight) {
-            logHeight = activeHeight;
-          }
+      var handled = [];
+      var swipers = document.querySelectorAll('.image-swiper-container');
+      for (var si = 0; si < swipers.length; si++) {
+        var swiper = swipers[si];
+        if (isInsideComment(swiper)) {
+          continue;
         }
-        if (imageChanged) {
-          logMediaFit('image', logRatio, vw, logHeight || Math.round(vw / logRatio), vw, vh);
+        fitSwiper(swiper, table, fallbackRatio, vw, vh, null);
+        var sBoxes = swiper.querySelectorAll('.note-image-container');
+        for (var sb = 0; sb < sBoxes.length; sb++) {
+          handled.push(sBoxes[sb]);
+        }
+      }
+      var galleries = document.querySelectorAll('.image-gallery-container');
+      for (var gi = 0; gi < galleries.length; gi++) {
+        var gallery = galleries[gi];
+        if (isInsideComment(gallery)) {
+          continue;
+        }
+        fitGallery(gallery, table, fallbackRatio, vw, vh);
+        var gBoxes = gallery.querySelectorAll('.note-image-container');
+        for (var gb = 0; gb < gBoxes.length; gb++) {
+          handled.push(gBoxes[gb]);
+        }
+      }
+      /* 兜底：既不在 swiper 也不在旧 gallery 里的 .note-image-container（站点再次改版） */
+      var looseBoxes = document.querySelectorAll('.note-image-container');
+      for (var li = 0; li < looseBoxes.length; li++) {
+        var loose = looseBoxes[li];
+        if (isInsideComment(loose) || handled.indexOf(loose) >= 0) {
+          continue;
+        }
+        var lRatio = containerImageRatio(loose, table, fallbackRatio);
+        if (!lRatio && fallbackRatio) {
+          lRatio = fallbackRatio;
+        }
+        if (!lRatio) {
+          continue;
+        }
+        var lh = Math.round(vw / lRatio);
+        setMediaFit(loose, 'image', vw, lh);
+        try {
+          var lItem = loose.closest ? loose.closest('.carousel-item,.single-image-container') : null;
+          if (lItem) {
+            setMediaFit(lItem, 'image', vw, lh);
+          }
+        } catch (e3) {
         }
       }
     } catch (e) {

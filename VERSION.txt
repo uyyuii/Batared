@@ -1,21 +1,23 @@
 ======
-显示版本：2.2.4
-安装版本码：236
+显示版本：2.2.5
+安装版本码：237
 源码基线：Batared 1.7.19 (117)
 本版源码起点：2.1.0 (222)（该分支本身从 2.0.10/211 起线，未包含 2.0.11~2.0.15 各分支改动）
 包名：com.batared
 构建日期：2026-12-17
 
-本版变化（2.2.4，相对 2.2.3）：修复笔记正文图片/视频比例仍偏小；按每张图自身比例铺满屏宽。
-F1 图片笔记此前从未注入 MediaFit 样式（ensureMediaFitStyle 只在视频分支调用），
-   容器仍走站点固定比例；现进入 fitNoteMedia 先确保样式注入。
-F2 每个 .note-image-container 按自身比例单独计算高度（状态树同 URL > data-idx/顺序 >
-   图片真实分辨率 > 兜底），宽 100vw、高 100vw/比例，取消 88vh 上限、不再共用首图比例；
-   强制 .note-image-box img 宽高 100% / object-fit:contain，消除固定比例纯色背景空隙。
-F3 轮播外框 .onix-carousel-container 高度同步到当前可见图片；touchend/touchcancel/
-   transitionend 后重算，轮询改 500ms。
-F4 视频容器与 poster 同样按自身比例铺满屏宽（100vw x 100vw/比例），poster 强制 100% 宽高。
-F5 版本号 2.2.4 / 236（SettingsActivity.DISPLAY_BUILD_NUMBER 同步 236）。
+本版变化（2.2.5，相对 2.2.4）：修复新版图片笔记页图片仍被固定灰底框住，按每张图自身比例铺满屏宽。
+F1 桌面 UA 下图片笔记页实际为 .image-swiper-container 结构，站点 CSS 强制
+   .note-image-container{height:500PX!important}；2.2.4 只匹配 .image-gallery-container 所以毫无变化。
+   本版新增 fitSwiper 处理 .image-swiper-container，每条图片容器按自身比例（状态树同 URL >
+   data-idx/顺序 > 图片真实分辨率 > 兜底）计算高度：宽 100vw、高 100vw/比例。
+F2 注入更高特异性 !important 规则压过站点 500PX!important，并强制 .note-image-box img /
+   .long-size-image / .wide-size-image / .full-screen-image 宽高 100% + object-fit:contain。
+F3 同步 .carousel-item/.single-image-container/.carousel-wrapper/.carousel-container/
+   .image-swiper-container 高度为当前可见图片高度；touchend/transitionend/load + 500ms 轮询重算。
+F4 保留旧 .image-gallery-container 与视频分支，并加不在两类容器里的 .note-image-container 兜底；
+   修复 MediaFit 内 stateImageList(note) 与画廊收集函数重名覆盖问题（改名 noteImageList）。
+F5 版本号 2.2.5 / 237（SettingsActivity.DISPLAY_BUILD_NUMBER 同步 237）。
 
 【历史：2.2.2 变化（相对 2.2.1）】笔记主图/视频放大显示（该 CSS 方案导致媒体空白，已在 2.2.3 移除）；评论区图片返回只关图。
 

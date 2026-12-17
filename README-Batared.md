@@ -1,4 +1,31 @@
-# Batared 2.2.4
+# Batared 2.2.5
+
+## 2.2.5 变化（修复新版图片笔记页图片仍被固定灰底框住、按自身比例铺满屏宽）
+
+### 原因
+
+- 本应用固定使用桌面 UA，点进图片笔记后站点渲染的是新版桌面图片笔记页：
+  `.image-note-detail-container.bg-gray`（`#fafafa` 灰底）→ `.image-swiper-container`
+  → `.carousel-wrapper` → `.carousel-container` → `.carousel-item` → `.note-image-container`；
+  并不是 2.2.4 里写的 `.image-gallery-container` 那套旧/移动版结构。
+- 站点 CSS 对新版页写了 `.image-swiper-container[data-v-666382ee] .note-image-container
+  {height:500PX!important}`，容器被定死在 500px 高；内部 `.long-size-image` 是
+  `height:100%;width:auto`，竖图只能占中间一条，两侧就是灰底/白底留白。
+- 2.2.4 的 `fitNoteMedia` 只遍历 `.image-gallery-container`，在新版页面里找不到任何节点，
+  所以安装后界面完全没有变化。
+- 另外 2.2.4 在 MediaFit 中新增的 `stateImageList(note)` 与前面收集画廊图片用的
+  `stateImageList()` 重名，后声明的覆盖了前者；本版改名为 `noteImageList(note)`。
+
+### 修复
+
+| # | 位置 | 改动 |
+|---|---|---|
+| F1 | `batared_gallery.js` `fitSwiper` / `fitNoteMedia` | 新增新版 `.image-swiper-container` 分支：每条 `.note-image-container` 按自身比例（状态树同 URL > `data-idx`/顺序 > 图片真实分辨率 > 兜底）计算高度，宽 `100vw`、高 `100vw/比例`，覆盖站点 `500PX!important` |
+| F2 | `batared_gallery.js` `ensureMediaFitStyle` | 新增 `.image-swiper-container .note-image-container[data-batared-fit="image"]` 等更高特异性 `!important` 规则，压过站点 `height:500PX!important`；强制 `.note-image-box img` 及 `.long-size-image/.wide-size-image/.full-screen-image` 宽高 100% + `object-fit:contain` 填满按比例算出的容器 |
+| F3 | `batared_gallery.js` | 同步 `.carousel-item`、`.single-image-container`、`.carousel-wrapper`、`.carousel-container`、`.image-swiper-container` 高度为当前可见图片高度；滑动/加载后按 `touchend`、`transitionend`、`load` 与 500ms 轮询重算 |
+| F4 | `batared_gallery.js` | 保留旧 `.image-gallery-container` 分支与视频分支，并新增不在两类容器里的 `.note-image-container` 兜底处理；重名函数改为 `noteImageList(note)`，画廊读取状态树的 `stateImageList()` 恢复 |
+| F5 | 版本元数据 | `versionName 2.2.5`、`versionCode 237`；`SettingsActivity.DISPLAY_BUILD_NUMBER = 237` |
+
 
 ## 2.2.4 变化（修复笔记正文媒体比例仍偏小；按图片自身比例铺满屏宽）
 
