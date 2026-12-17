@@ -92,7 +92,11 @@ app/src/main/
 推送到 `main` 或在 Actions 页面手动触发 `Build APK` 工作流，会构建并上传两个产物：
 
 - `batared-2.2.1-standard-debug`（调试包）
-- `batared-2.2.1-standard-release`（未配置 `keystore.properties` 时回落到 debug 签名，可直接安装）
+- `batared-2.2.1-standard-release`（优先用仓库 Secrets 里的固定发布密钥签名；未配置时回落到 debug 签名）
+
+发布签名通过 4 个仓库 Secrets 提供：`KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`。
+工作流会把密钥库解码为 `release.keystore` 并生成 `keystore.properties`（两者都已被 `.gitignore` 忽略）。
+本地构建把 `keystore.properties` 放在仓库根目录即可（`keystore.file` 支持相对路径），release 包签名与 CI 一致。
 
 ## 免责声明
 

@@ -54,6 +54,26 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
+      - name: Write signing config
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning title=No release keystore::KEYSTORE_BASE64 secret 未配置，release 将回落到 debug 签名（每次构建签名都会变）。"
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > release.keystore
+          cat > keystore.properties <<EOF
+          keystore.file=release.keystore
+          keystore.password=$KEYSTORE_PASSWORD
+          keystore.alias=$KEY_ALIAS
+          keystore.key.password=$KEY_PASSWORD
+          EOF
+          ls -l release.keystore keystore.properties
+
       - name: Build debug and release APKs
         run: |
           chmod +x ./gradlew
